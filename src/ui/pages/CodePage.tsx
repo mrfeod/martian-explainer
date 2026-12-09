@@ -12,6 +12,7 @@ import { useSelectionPopover } from "../components/TextComments.tsx";
 import { openFinishDialog } from "../components/FinishDialog.tsx";
 import { focusRequest } from "../threadFocus.ts";
 import { commentsHidden, setCommentsHidden } from "../hiddenThreads.ts";
+import { guideTitle as guideState, useGuideProgress } from "../progress.ts";
 import type { DiffFile, DiffRef, GuideStep, Thread } from "../../core/types.ts";
 import { anchorFile } from "../../core/anchor.ts";
 import { changeCount } from "../../core/diff.ts";
@@ -79,6 +80,9 @@ export function CodePage() {
   // The guide: asked for this round (it may still be being written), and shown once it is there. It is a guide
   // to the round's own diff, so the whole change of an incremental round has none.
   const guideAsked = () => !!review()?.round.guide || !!review()?.guide;
+  const guideProgress = useGuideProgress();
+  /** The agent is still on the guide: writing it, or leaving its remarks. */
+  const guideBusy = () => guideProgress()?.phase === "writing" || guideProgress()?.phase === "remarks";
   const guideReady = () => !!review()?.guide && !whole();
   const guide = () => params.view === "guide" && guideReady();
 
@@ -596,8 +600,9 @@ export function CodePage() {
 
   const guideTitle = () => {
     if (whole()) return `The guide is to the changes since round ${Number(review()?.round.since)}`;
-    if (!review()?.guide) return review.isLatest() ? "The agent is writing the guide" : "No guide was written for this round";
-    return "The diff in the order the agent suggests reading it (g)";
+    const g = guideProgress();
+    const state = g ? guideState(g, !!review()?.guide) : "";
+    return review()?.guide ? `The diff in the order the agent suggests reading it (g). ${state}` : state;
   };
   const unviewed = () => (guide() ? guideView().all.length - partsViewed(guideView().all) : allFiles().length - viewedCount());
 
@@ -765,7 +770,7 @@ export function CodePage() {
                     Files
                   </button>
                   <button classList={{ active: guide() }} disabled={!guideReady()} onClick={() => showGuide(true)} title={guideTitle()}>
-                    <Show when={!r().guide && review.isLatest() && comments.state()?.agent === "working"}>
+                    <Show when={guideBusy()}>
                       <span class="spinner" aria-hidden="true" />
                     </Show>
                     Guide

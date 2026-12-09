@@ -27,6 +27,8 @@ export interface Review {
  */
 export interface Guide {
   steps: GuideStep[];
+  /** When `guide.md` was saved (ISO). */
+  savedAt: string;
 }
 
 export interface GuideStep {
@@ -64,6 +66,8 @@ export interface RoundInfo {
   diffOnly?: boolean;
   /** A reading guide was asked for (`mex start --guide`); `Review.guide` is there once it is written. */
   guide?: boolean;
+  /** When the agent was last told to write the guide: a guide saved before it is the previous one, being rewritten. */
+  guideAskedAt?: string;
 }
 
 export interface Aspect {

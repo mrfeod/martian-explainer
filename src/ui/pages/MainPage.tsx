@@ -4,7 +4,7 @@ import { useReview } from "../review.tsx";
 import { useComments } from "../comments.tsx";
 import { MarginThreads, threadCount, useSelectionPopover } from "../components/TextComments.tsx";
 import { AspectProblems } from "../components/AspectProblems.tsx";
-import { useProgress } from "../progress.ts";
+import { useGuideProgress, useProgress } from "../progress.ts";
 import { ArrowRightIcon } from "../icons.tsx";
 
 const plural = (n: number) => (n === 1 ? "aspect" : "aspects");
@@ -22,6 +22,7 @@ export function MainPage() {
   let list: HTMLDivElement | undefined;
   const selection = useSelectionPopover(() => root);
   const progress = useProgress();
+  const guide = useGuideProgress();
 
   return (
     <Show when={review()} fallback={<p class="muted">Loading…</p>}>
@@ -32,6 +33,7 @@ export function MainPage() {
             <Show when={r().round.diffOnly}>
               <p class="muted">
                 This is a diff-only review: no explanation was written for it. <A href={review.link("/code")}>Read the code diff</A>
+                <Show when={guide()?.phase === "writing"}>; the agent is writing a reading guide of it, offered there once it is saved</Show>
               </p>
             </Show>
             <Show when={!r().round.diffOnly && r().aspects.length === 0 && !progress()}>

@@ -204,3 +204,28 @@ test("the Guide waits until the agent saves the guide, and the reader stays in t
   await guideButton(page).click();
   await expect(page.locator(".guide-step")).toHaveCount(6);
 });
+
+test("the Code tab tells where the agent is with the guide: writing it, leaving its remarks, done", async ({ page, mex }) => {
+  const file = path.join(mex.dir, "01", "guide.md");
+  const guide = await readFile(file, "utf8");
+  await rm(file);
+  await page.goto(`${mex.url}code`);
+  const progress = page.getByRole("link", { name: /^Code/ }).locator(".guide-progress");
+  await expect(progress).toHaveText("guide");
+  await expect(progress).toHaveAttribute("title", /writing the reading guide/);
+  await expect(guideButton(page).locator(".spinner")).toBeVisible();
+  await expect(page).toHaveTitle("[guide] martian explainer");
+
+  await writeFile(file, guide);
+  await expect(progress).toHaveText("0 remarks");
+  await expect(progress).toHaveAttribute("title", "The guide is ready: 5 steps. The agent is leaving its remarks on the code: 0 so far.");
+  cli(mex.dir, ["comment", "core/filter.ts:36-37"], "A remark.");
+  await expect(progress).toHaveText("1 remark");
+  await expect(page).toHaveTitle("[1 remark] martian explainer");
+
+  // In its `mex wait` loop the agent is done with the guide.
+  cli(mex.dir, ["wait", "--timeout", "1"]);
+  await expect(progress).toHaveCount(0);
+  await expect(guideButton(page).locator(".spinner")).toHaveCount(0);
+  await expect(page).toHaveTitle("martian explainer");
+});
