@@ -146,7 +146,7 @@ export class Comments {
       if (!found) throw new HttpError(404, `no thread ${target.threadId}`);
       thread = found;
     } else {
-      thread = { id: this.nextId++, anchor: target.anchor, messages: [] };
+      thread = { id: this.nextThreadId(), anchor: target.anchor, messages: [] };
       this.threads.push(thread);
     }
     const history = thread.messages.map((m) => ({ author: m.author, text: m.text }));
@@ -162,7 +162,7 @@ export class Comments {
    * first message, and there is nothing to answer until the reviewer replies.
    */
   open(anchor: Anchor, text: string): Thread {
-    const thread: Thread = { id: this.nextId++, anchor, messages: [] };
+    const thread: Thread = { id: this.nextThreadId(), anchor, messages: [] };
     this.threads.push(thread);
     thread.messages.push(this.message("agent", text));
     this.save();
@@ -273,6 +273,15 @@ export class Comments {
     const waiter = this.waiters.shift();
     if (waiter) waiter(event);
     else this.queue.push(event);
+  }
+
+  /**
+   * Threads are numbered 1, 2, 3 in a round, apart from the messages, which go on with `nextId`: the numbers the
+   * agent and the reviewer see (`mex comment`, `mex threads`, `@thread`). In a file from before, where the two
+   * shared one count, the next thread still gets a number no thread has.
+   */
+  private nextThreadId(): number {
+    return Math.max(0, ...this.threads.map((t) => t.id)) + 1;
   }
 
   private message(author: Message["author"], text: string): Message {

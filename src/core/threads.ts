@@ -9,6 +9,7 @@ export { describeAnchor, openedByAgent };
 export const THREADS_FILE = "threads.json";
 
 export interface ThreadsFile {
+  /** The id of the next message. A new thread takes the next number after its round's threads (see `Comments`). */
   nextId: number;
   threads: Thread[];
   /** The reviewer's final note, left when finishing the review. */

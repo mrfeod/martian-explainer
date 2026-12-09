@@ -16,6 +16,8 @@
 // reference takes (`refLines`): the changed lines of its range; a range of new
 // lines also takes the deleted lines that stand right before them (what they
 // replaced), and `path:old:from-to` takes deleted lines by their old numbers.
+// A blank changed line no reference takes (one between two functions, say)
+// goes with a part next to it rather than counting as left out.
 
 import { findDiffFile, formatDiffRef, parseDiffRef, refSide, sliceHunk } from "./diff.ts";
 import type { DiffFile, DiffLine, DiffRef, Hunk } from "./types.ts";
@@ -93,6 +95,9 @@ function attachedLines(hunk: Hunk): Map<DiffLine, number> {
   }
   return attached;
 }
+
+/** A changed line that is empty or only whitespace: no reference has to take it (see `cut`, `checkGuide`). */
+const blank = (line: DiffLine) => line.text.trim() === "";
 
 /** The changed lines of `file` that `ref` takes, in the order of the diff. */
 export function refLines(file: DiffFile, ref: DiffRef): DiffLine[] {
@@ -177,13 +182,13 @@ export function checkGuide(source: string, diff: DiffFile[]): { problems: string
       if (file.binary && !takenFiles.has(file)) takenFiles.set(file, who);
     }
   });
+  // A file no reference touches is named whole; of the others, the changed lines left out but the blank ones,
+  // which go with the parts next to them.
   const outside = diff.flatMap((file): string[] => {
     if (file.hunks.length === 0) return takenFiles.has(file) ? [] : [file.path];
-    const left = file.hunks.flatMap((h) => h.lines.filter((l) => l.kind !== "context" && !taken.has(l)));
-    const all = file.hunks.reduce((n, h) => n + h.lines.filter((l) => l.kind !== "context").length, 0);
-    if (left.length === 0) return [];
-    if (left.length === all) return [file.path];
-    return runs(file, left);
+    const changed = changedLines(file);
+    if (changed.length === 0 || !changed.some((l) => taken.has(l))) return changed.length > 0 ? [file.path] : [];
+    return runs(file, changed.filter((l) => !taken.has(l) && !blank(l)));
   });
   return { problems, outside };
 }
@@ -243,7 +248,8 @@ const OUT = "out";
  * part: a changed line goes to the first reference that takes it, or to the
  * rest; a hunk is cut where the owner of its changed lines changes, the
  * unchanged lines between two parts split between them, the ones at its ends
- * going with the part next to them. A binary file (or one without changed
+ * going with the part next to them. A blank changed line no reference takes
+ * is cut as an unchanged one: it does not make a part of the rest by itself. A binary file (or one without changed
  * lines) goes whole, to the first reference that names it whole.
  */
 export function guideChunks<S extends { refs: DiffRef[] }>(diff: DiffFile[], steps: S[]): GuideView<S> {
@@ -292,7 +298,7 @@ function partOf(file: DiffFile, hunks: Hunk[]): DiffFile {
 function cut(hunk: Hunk, owner: Map<DiffLine, string>): Array<[string, number, number]> {
   const groups: Array<{ key: string; first: number; last: number }> = [];
   hunk.lines.forEach((line, i) => {
-    if (line.kind === "context") return;
+    if (line.kind === "context" || (!owner.has(line) && blank(line))) return;
     const key = owner.get(line) ?? OUT;
     const last = groups.at(-1);
     if (last?.key === key) last.last = i;

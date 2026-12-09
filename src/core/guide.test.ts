@@ -243,3 +243,29 @@ test("a part counts its own added and deleted lines", () => {
   const cpp = view.steps[1].chunks[0].file;
   assert.deepEqual([cpp.additions, cpp.deletions, cpp.key], [2, 1, file("src/gateway.cpp").key]);
 });
+
+test("a blank line between two steps goes with one of them, and is not listed as left out", () => {
+  const two = parseDiff(`diff --git a/two.ts b/two.ts
+new file mode 100644
+--- /dev/null
++++ b/two.ts
+@@ -0,0 +1,7 @@
++function a() {
++}
++
++function b() {
++}
++ \t
++function c() {}
+`);
+  const guide = "## A\nText.\n@diff two.ts:1-2\n## B\nText.\n@diff two.ts:4-5\n";
+  // Line 7 is no blank: it is left out; the blank lines 3 and 6 are not.
+  assert.deepEqual(checkGuide(guide, two), { problems: [], outside: ["two.ts:7"] });
+  const view = guideChunks(two, parseGuide(guide).steps);
+  const lines = (chunks: typeof view.outside) => chunks.map((c) => c.file.hunks.flatMap((h) => h.lines.map((l) => l.newNumber)));
+  assert.deepEqual(lines(view.steps[0].chunks), [[1, 2, 3]]);
+  assert.deepEqual(lines(view.steps[1].chunks), [[4, 5, 6]]);
+  assert.deepEqual(lines(view.outside), [[7]]);
+  // A file whose changes are all blank, untouched by the guide, is still named.
+  assert.deepEqual(checkGuide("## A\nText.\n@diff two.ts\n", [...two, ...parseDiff("diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -1,1 +1,2 @@\n x\n+\n")]).outside, ["b"]);
+});
