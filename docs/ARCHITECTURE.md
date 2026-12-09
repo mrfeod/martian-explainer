@@ -35,12 +35,24 @@ Diffs are not pasted into the text. The agent references them and the server ren
 
 Line numbers refer to the new version of the file (the old one for deleted files); the range is optional. The server renders the hunks overlapping the range with the same diff component as the Code page, so line comments work the same way everywhere and each snippet links to its place in the full diff. A hunk read there can be ticked as "Viewed": its changed lines are then marked on the Code page too, so they are not read twice, and a file with every hunk ticked counts as viewed. Screenshots and videos work the same way: when the project lets the agent run it and capture the screen (a dev server plus a browser tool, Storybook, a simulator), the UI aspect shows the change with `![caption](media/name.png)`, the file saved next to the review. See MVP.md for the exact file format.
 
+# Guide
+
+Reading a diff file by file puts the code in the order of the tree, which is rarely the order it makes sense in. With `guide` in the request (`/mex this branch guide`, with `diff-only` or without), the agent also writes a reading guide: the diff in steps, from the contract (types, interfaces) down the main path, then error handling, then the wiring, each step a title and a sentence on why it comes now. The prompt is `guide.md`, next to `aspects.md` and overridden the same way.
+
+```
+## Filters get a scope
+A filter now belongs to a feed, a category, an account or all feeds: everything below takes a `FilterScope`.
+@diff core/filter.ts:11-21
+```
+
+A step names its part of the diff with `@diff` lines (`path:old:from-to` for lines that were only deleted), and one file may come up in several steps. `mex guide` saves the guide only when every reference takes changed lines of the round's diff and none overlaps another, and lists what the guide leaves out. The agent also leaves its own remarks on the code where the reviewer should stop (`mex comment path:from-to`): threads like the reviewer's, which the reviewer can answer.
+
 # UI
 
 A navigation bar on top switches between three pages:
 
 - Main - the list of aspects: the question followed by its summary. Each aspect is clickable and opens its details page.
-- Code - GitHub-like diff of all the changes, with a collapsible file tree on the left. Files can be marked as viewed (the tree shows how many are left), and the keyboard moves through it: `j`/`k` from change to change, `n`/`p` file to file, `v` marks the file viewed and goes on to the next one, `c` comments on the current change, `?` lists the rest. A changed image is shown before and after: side by side, with a swipe line, or as an onion skin. The server reads both versions from the project's git objects by the ids in the diff, so nothing is shown for a diff whose objects were never fetched.
+- Code - GitHub-like diff of all the changes, with a collapsible file tree on the left. Files can be marked as viewed (the tree shows how many are left), and the keyboard moves through it: `j`/`k` from change to change, `n`/`p` file to file, `v` marks the file viewed and goes on to the next one, `c` comments on the current change, `?` lists the rest. With a guide, "Files | Guide" shows the same diff in the guide's order: step by step, then whatever the guide leaves out, every changed line once in both views, with "Viewed" per part. "Hide all comments" folds every thread to its author's avatar beside its line. A changed image is shown before and after: side by side, with a swipe line, or as an onion skin. The server reads both versions from the project's git objects by the ids in the diff, so nothing is shown for a diff whose objects were never fetched.
 
 - Decisions (alpha, Claude Code only) - the technical decisions behind the change, logged on the reviewed branch (see "Breadcrumbs" below). The link shows up only once there are some, so projects that do not log decisions see no trace of it. Each is a collapsed block with the question on top; expanding it shows the decision, why, the options not taken, the files it shaped (linked to the Code page when they are in the diff) and details such as an approved plan. A filter narrows the list to one source: the agent's own calls, discussed, asked, approved plans. A decision can be discussed like the rest of the review: select any piece of it, or expand it and press "Discuss" for the decision as a whole. The page updates as the agent logs more.
 
@@ -66,7 +78,7 @@ The agent logs the decisions only it knows about with a shell command, so Claude
 
 The whole point of the second prototype is to make this loop fast:
 
-- Prompts: edit `aspects.md` or `aspects-followup.md` (the built-in ones, or a project's own copies made by `/mex:customize`), run `/mex rerun` (or `/mex rerun <aspect>`), look at the result.
+- Prompts: edit `aspects.md` or `aspects-followup.md` (the built-in ones, or a project's own copies made by `/mex:customize`), run `/mex rerun` (or `/mex rerun <aspect>`), look at the result. The same for `guide.md` with `/mex rerun guide`.
 - Output: every aspect is a markdown file in the review directory. Edit it by hand and the browser updates - useful to check how something would look before touching the prompt. A file that breaks the format is shown with what is wrong with it instead of its summary.
 - UI: the repo ships a fixture review (a saved real review directory), and the UI dev server runs against it with hot reload, no agent involved. Any real review directory can be copied into fixtures.
 - Different projects: the plugin is loaded in place from the local checkout (`claude --plugin-dir`), so edits to the skill and `aspects.md` apply on the next `/mex` run in any project; UI and CLI changes need `pnpm run build` first. See MVP.md, "Setup".

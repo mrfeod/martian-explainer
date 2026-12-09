@@ -9,23 +9,33 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { REVIEWS_DIR, aspectSpecs, currentTarget, listRounds, roundInfo, startReview, type StartResult } from "../core/review.ts";
 import { checkAspect } from "../core/aspect.ts";
+import { GUIDE_FILE, checkGuide } from "../core/guide.ts";
+import { parseDiff, parseDiffRef } from "../core/diff.ts";
+import { refAnchor } from "../core/anchor.ts";
 import { formatThreads, readThreadsFile } from "../core/threads.ts";
 import { MAIN, WORKTREE } from "../core/git.ts";
 import { startServer, defaultUiDir, AGENTS, SERVER_INFO_FILE, type ServerInfo } from "../server/index.ts";
 import { findAgentPid } from "../server/agentWatch.ts";
 
 const USAGE = `Usage:
-  mex start "<subject>" --target <name> --base <rev|${MAIN}> --head <rev|${WORKTREE}> [--full] [--fresh] [--diff-only] [--branch <name>]
+  mex start "<subject>" --target <name> --base <rev|${MAIN}> --head <rev|${WORKTREE}> [--full] [--fresh] [--diff-only] [--guide] [--branch <name>]
                                             start a round of the review of <name>: the whole change, or the changes
                                             since the previous round when there is one (--full: the whole change anyway);
                                             --diff-only: a round without aspects, only the diff to read and ask about;
+                                            --guide: the agent also writes a reading guide of the round's diff;
                                             --base ${MAIN}: main, or master where there is no main
   mex start ... --serve [--agent <claude|codex>] [--no-open]
                                             then open the review as \`mex serve\` does, in the same command
   git diff ... | mex start "<subject>"      start a round from a diff on stdin (always reviews the whole change)
-  mex start --reuse [--clear]               keep the latest round's diff, refresh aspects.md; --clear also removes aspects/
+  mex start --reuse [--clear] [--guide]     keep the latest round's diff, refresh aspects.md; --clear also removes aspects/;
+                                            --guide: (re)write the guide too
+  mex start --reuse --diff-only --guide     write only the guide of the latest round again
   mex aspect <NN> < text                    save aspect NN of the latest round (its markdown on stdin); refused, with
                                             the reasons, when the text does not follow the aspect file format
+  mex guide < text                          save the reading guide of the latest round; refused, with the reasons, when
+                                            a reference misses the round's diff or two of them overlap
+  mex comment <path>[:<from>[-<to>]] < text open a thread on lines of the latest round's diff (<path>:old:<from>-<to>
+                                            for deleted lines; no range: the file as a whole) with the agent's remark
   mex serve [--review <dir>] [--host H] [--port N] [--no-open] [--foreground] [--idle-timeout <minutes>] [--agent <claude|codex>]
                                             --agent: comments are answered by a headless session of that agent and
                                             shown as they are written (model: $MEX_ANSWER_MODEL, default the agent's
@@ -39,6 +49,8 @@ const USAGE = `Usage:
 Options:
   --aspects <file>   prompt for full rounds (default: .mex/aspects.md in the project, else the built-in one)
   --followup <file>  prompt for incremental rounds (default: .mex/aspects-followup.md, else the built-in one)
+  --guide-prompt <file>
+                     prompt for the reading guide (default: .mex/guide.md, else the built-in one)
   --branch <name>    the branch the change was made on, for the Decisions page (default: the checked-out
                      branch when the round reviews it: the working tree, stdin, or a head that is HEAD)
   --review <dir>     target directory (default: the one \`mex start\` last used, in ./${REVIEWS_DIR})
@@ -49,7 +61,7 @@ The browser is opened with $BROWSER when it is set (VS Code dev containers and C
 `;
 
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const PROMPTS = ["aspects.md", "aspects-followup.md"];
+const PROMPTS = ["aspects.md", "aspects-followup.md", "guide.md"];
 const builtinPrompt = (name: string) => path.join(PACKAGE_ROOT, "skills", "mex", name);
 
 async function main(argv: string[]) {
@@ -59,6 +71,10 @@ async function main(argv: string[]) {
       return start(rest);
     case "aspect":
       return aspect(rest);
+    case "guide":
+      return guide(rest);
+    case "comment":
+      return comment(rest);
     case "serve":
       return serve(rest);
     case "wait":
@@ -91,6 +107,8 @@ async function start(args: string[]) {
       full: { type: "boolean", default: false },
       fresh: { type: "boolean", default: false },
       "diff-only": { type: "boolean", default: false },
+      guide: { type: "boolean", default: false },
+      "guide-prompt": { type: "string" },
       target: { type: "string" },
       base: { type: "string" },
       head: { type: "string" },
@@ -102,7 +120,7 @@ async function start(args: string[]) {
   });
   const subject = positionals.join(" ").trim();
   if (!subject && !values.reuse) fail("mex start: subject is required");
-  if (values.reuse && values["diff-only"]) fail("mex start: --reuse is for writing aspects, it does not go with --diff-only");
+  if (values.reuse && values["diff-only"] && !values.guide) fail("mex start: --reuse is for writing aspects, it does not go with --diff-only (with --guide too, it writes only the guide again)");
   // Checked before the round is made: a round that is then not opened would be reported as unchanged on the next try.
   if (values.agent && !AGENTS[values.agent]) fail(`mex start: --agent is one of ${Object.keys(AGENTS).join(", ")}`);
   if (!values.serve && (values.agent || !values.open)) fail("mex start: --agent and --no-open go with --serve");
@@ -120,6 +138,8 @@ async function start(args: string[]) {
     patch,
     aspectsFile: values.aspects ?? defaultPrompt(projectDir, "aspects.md"),
     followupFile: values.followup ?? defaultPrompt(projectDir, "aspects-followup.md"),
+    guideFile: values["guide-prompt"] ?? defaultPrompt(projectDir, "guide.md"),
+    guide: values.guide,
     full: values.full,
     fresh: values.fresh,
     diffOnly: values["diff-only"],
@@ -138,8 +158,14 @@ async function start(args: string[]) {
 function describeStart(result: StartResult) {
   const { dir, round } = result;
   console.log(`Review directory: ${dir}`);
+  if (result.guideOnly) {
+    console.log(`Round ${round.id}: only its guide is written again; its aspects stay as they are.`);
+    describeGuide(result);
+    return;
+  }
   if (result.unchanged) {
     console.log(`Unchanged: nothing changed since round ${round.id}. Do not write aspects; opened again (\`--serve\` here, or \`mex serve\`), it comes back with its discussion.`);
+    describeGuide(result);
     return;
   }
   if (round.kind === "incremental") {
@@ -160,12 +186,21 @@ function describeStart(result: StartResult) {
     }
   }
   if (round.diffOnly) {
-    console.log("Diff only: this round has no aspects. Write nothing; once it is open (`--serve` here, or `mex serve`), wait for comments.");
+    console.log(`Diff only: this round has no aspects. Write ${result.guidePrompt ? "no aspects" : "nothing"}; once it is open (\`--serve\` here, or \`mex serve\`), wait for comments.`);
+    describeGuide(result);
     return;
   }
+  describeGuide(result);
   console.log(`Prompt file: ${result.aspectsFile}`);
   console.log("Aspects to write, each saved with `mex aspect NN`:");
   for (const a of result.aspects) console.log(`  ${a.file}  # ${a.question}`);
+}
+
+/** The guide asked for, before the aspects: the reviewer reads the code while they are written. */
+function describeGuide(result: StartResult) {
+  if (!result.guidePrompt) return;
+  console.log(`Guide: write the reading guide of diff.patch first and save it with \`mex guide\`, then leave your comments on the code with \`mex comment\`.`);
+  console.log(`Guide prompt: ${result.guidePrompt}`);
 }
 
 function defaultPrompt(projectDir: string, name: string): string {
@@ -216,6 +251,62 @@ async function aspect(args: string[]) {
   await writeFile(tmp, source.endsWith("\n") ? source : source + "\n");
   await rename(tmp, target);
   console.log(`mex: saved ${target}`);
+}
+
+/**
+ * Saves the reading guide of the latest round from stdin as `guide.md`,
+ * after `checkGuide`: every reference must take changed lines of the round's
+ * diff, and none may overlap another. What it leaves out is printed: it is
+ * shown after the steps.
+ */
+async function guide(args: string[]) {
+  const { values, positionals } = parseArgs({ args, options: { review: { type: "string" } }, allowPositionals: true });
+  if (positionals.length > 0) fail("mex guide: the guide goes to stdin");
+  const dir = reviewDir(values.review);
+  const round = listRounds(dir).at(-1);
+  if (!round) fail(`mex guide: no round in ${dir} (run \`mex start\` first)`);
+  const roundDir = path.join(dir, round);
+  const source = await readStdin();
+  if (!source.trim()) fail("mex guide: empty text on stdin");
+  const diff = parseDiff(await readFile(path.join(roundDir, "diff.patch"), "utf8"));
+  const { problems, outside } = checkGuide(source, diff);
+  if (problems.length > 0) fail(`mex guide: the guide was not saved. Fix this and run the command again:\n${problems.map((p) => `- ${p}`).join("\n")}`);
+  const target = path.join(roundDir, GUIDE_FILE);
+  // Written whole, so the page never picks up half a guide.
+  const tmp = path.join(roundDir, `.${GUIDE_FILE}.tmp`);
+  await writeFile(tmp, source.endsWith("\n") ? source : source + "\n");
+  await rename(tmp, target);
+  console.log(`mex: saved ${target}`);
+  if (outside.length === 0) console.log("Every changed line of the round is in a step.");
+  else console.log(`Not in the guide, shown after the steps (fine for mechanical changes; otherwise add them to a step):\n${outside.map((r) => `  ${r}`).join("\n")}`);
+}
+
+/**
+ * Opens a thread with the agent's remark on lines of the latest round's diff
+ * (or on a file as a whole). Through the server, which owns the threads.
+ */
+async function comment(args: string[]) {
+  const { values, positionals } = parseArgs({ args, options: { review: { type: "string" } }, allowPositionals: true });
+  const where = positionals.join(" ").trim();
+  if (!where) fail("mex comment: where is required: <path>:<from>-<to>, <path>:old:<from>-<to> or <path>; the text goes to stdin");
+  const ref = parseDiffRef(where);
+  if (!ref) fail(`mex comment: "${where}" names no lines; write <path>:<from>-<to>, <path>:old:<from>-<to> or <path>`);
+  const dir = reviewDir(values.review);
+  const round = listRounds(dir).at(-1);
+  if (!round) fail(`mex comment: no round in ${dir} (run \`mex start\` first)`);
+  const anchor = refAnchor(parseDiff(await readFile(path.join(dir, round, "diff.patch"), "utf8")), ref);
+  if (typeof anchor === "string") fail(`mex comment: ${anchor}`);
+  const text = await readStdin();
+  if (!text.trim()) fail("mex comment: empty text on stdin");
+  const info = await requireServer(values.review);
+  const res = await fetch(`${info.url}api/threads/agent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ anchor, text }),
+  });
+  const body = await res.json();
+  if (!res.ok) fail(`mex comment: ${body.error ?? res.status}`);
+  console.log(`mex: opened thread ${body.id} on ${where}`);
 }
 
 async function threads(args: string[]) {

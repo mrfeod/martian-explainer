@@ -10,6 +10,8 @@ import { useViewed } from "../viewed.tsx";
 import { CommentThread, type FirstComment } from "./CommentThread.tsx";
 import { isThreadCollapsed, threadSummary, toggleThreadCollapsed } from "./TextComments.tsx";
 import { ChevronDownIcon, ExpandAllIcon, ExpandDownIcon, ExpandUpIcon, PlusIcon } from "../icons.tsx";
+import { commentsHidden, foldThread, isFolded, unfoldThread } from "../hiddenThreads.ts";
+import { ThreadAvatar, ThreadAvatars } from "./ThreadAvatar.tsx";
 import { createSlide } from "../slide.ts";
 import { ImageDiff } from "./ImageDiff.tsx";
 
@@ -33,6 +35,11 @@ export function fileAnchor(path: string): string {
  * Every hunk has a "Viewed" checkbox: its changed lines stay marked wherever
  * the file is shown, so what was read in a snippet is not read again on the
  * Code page.
+ * `part`: a part of the file on the Code page (a step of the guide, see
+ * core/guide.ts), with a `label` for its header; expanding it never shows the
+ * file's other parts, and its file's threads on the file as a whole are shown
+ * only with `fileThreads`. `navId` is what the page's keyboard tells it by
+ * (codeNav.ts). Off snippets, comments may be hidden (hiddenThreads.ts).
  */
 export function Diff(props: {
   file: DiffFile;
@@ -45,6 +52,8 @@ export function Diff(props: {
   wholeFile?: boolean;
   /** Called before a hunk's "Viewed" is changed here. */
   onHunkViewed?: () => void;
+  part?: { label?: string; fileThreads: boolean };
+  navId?: string;
 }) {
   const mode = () => props.mode ?? "unified";
   const [ownOpen, setOwnOpen] = createSignal(props.embedded || !props.file.noise);
@@ -52,7 +61,14 @@ export function Diff(props: {
   const toggle = () => (props.onToggle ? props.onToggle() : setOwnOpen(!ownOpen()));
   const review = useReview();
   // A snippet holds trimmed hunks; it expands within the full file of the review.
-  const full = createMemo(() => (props.embedded && review()?.diff.find((f) => f.path === props.file.path)) || props.file);
+  const full = createMemo(() => ((props.embedded || props.part) && review()?.diff.find((f) => f.path === props.file.path)) || props.file);
+  /** A part's file lines that are other parts': never shown here. */
+  const fence = createMemo(() => {
+    if (!props.part) return undefined;
+    const own = new Set(props.file.hunks.flatMap((h) => h.lines));
+    return (line: DiffLine) => !own.has(line);
+  });
+  const hideable = () => !props.embedded;
   const sourceUrl = () => {
     const q = new URLSearchParams({ path: full().path });
     const round = review()?.round.id;
@@ -60,8 +76,8 @@ export function Diff(props: {
     if (props.wholeChange) q.set("full", "1");
     return `/api/source?${q}`;
   };
-  const expansion = useExpansion(full, () => props.file.hunks, sourceUrl, () => !!props.wholeFile && open());
-  const fc = useFileComments(() => props.file.path, () => !!props.wholeChange);
+  const expansion = useExpansion(full, () => props.file.hunks, sourceUrl, () => !!props.wholeFile && open(), fence);
+  const fc = useFileComments(() => props.file.path, () => !!props.wholeChange, () => !props.part || props.part.fileThreads, hideable);
   const viewed = useViewed();
   let section: HTMLElement | undefined;
   let header: HTMLElement | undefined;
@@ -79,8 +95,9 @@ export function Diff(props: {
       ref={section}
       class="diff"
       classList={{ embedded: props.embedded, collapsed: !open() }}
-      id={props.embedded ? undefined : fileAnchor(props.file.path)}
+      id={props.embedded || props.part ? undefined : fileAnchor(props.file.path)}
       data-path={props.file.path}
+      data-nav={props.navId}
     >
       <header
         ref={header}
@@ -102,6 +119,7 @@ export function Diff(props: {
           </Show>
           {props.file.path}
         </span>
+        <Show when={props.part?.label}>{(label) => <span class="part-label">{label()}</span>}</Show>
         <Show when={props.file.status !== "modified"}>
           <span class={`badge badge-${props.file.status}`}>{props.file.status}</span>
         </Show>
@@ -148,9 +166,16 @@ export function Diff(props: {
                     label="Whole file"
                     conversation={c}
                     first={{ placeholder: "Ask about the file as a whole or leave a comment", start: fc.start, cancel: fc.cancel }}
+                    hideable={hideable()}
                   />
                 )}
               </For>
+            </div>
+          </Show>
+          <Show when={fc.folded().length > 0}>
+            <div class="file-threads folded">
+              <span class="folded-label">Whole file</span>
+              <ThreadAvatars threads={fc.folded()} />
             </div>
           </Show>
           <Show when={!props.file.binary} fallback={<BinaryFile file={props.file} round={review()?.round.id} wholeChange={props.wholeChange} />}>
@@ -161,8 +186,8 @@ export function Diff(props: {
             <Show when={expansion.error()?.action === "whole" && expansion.error()}>
               {(e) => <div class="diff-note error">{e().message}</div>}
             </Show>
-            <Show when={mode() === "unified"} fallback={<SplitTable file={props.file} blocks={expansion.blocks()} expansion={expansion} marks={marks} noComments={props.wholeChange} />}>
-              <UnifiedTable file={props.file} blocks={expansion.blocks()} expansion={expansion} marks={marks} noComments={props.wholeChange} />
+            <Show when={mode() === "unified"} fallback={<SplitTable file={props.file} blocks={expansion.blocks()} expansion={expansion} marks={marks} noComments={props.wholeChange} hideable={hideable()} />}>
+              <UnifiedTable file={props.file} blocks={expansion.blocks()} expansion={expansion} marks={marks} noComments={props.wholeChange} hideable={hideable()} />
             </Show>
           </Show>
         </div>
@@ -251,11 +276,11 @@ type LoadError = { action: "whole"; message: string } | { action: "expand"; targ
  * own, or a snippet's trimmed ones. The file's new version is fetched on the
  * first expand that needs it, or as soon as `wholeFile` asks for every line.
  */
-function useExpansion(file: () => DiffFile, shown: () => Hunk[], sourceUrl: () => string, wholeFile: () => boolean) {
+function useExpansion(file: () => DiffFile, shown: () => Hunk[], sourceUrl: () => string, wholeFile: () => boolean, fence: () => ((line: DiffLine) => boolean) | undefined) {
   const [source, setSource] = createSignal<Source["lines"] | null>(null);
   const [error, setError] = createSignal<LoadError | null>(null);
   const [ext, setExt] = createStore<Extensions>({});
-  const layout = createMemo(() => layoutSlots(file()));
+  const layout = createMemo(() => layoutSlots(file(), fence()));
   /** The whole file is shown: every slot, once the unchanged lines are loaded. */
   const whole = createMemo(() => wholeFile() && !!source() && layout().breaks.length === 0 && layout().slots.length > 0);
   const base = createMemo(() => (whole() ? [{ start: 0, end: layout().slots.length - 1 }] : windowsOf(layout(), shown())));
@@ -341,22 +366,30 @@ function headerHunk(lines: DiffLine[], hunk: Hunk | null): Hunk {
 
 type Expansion = ReturnType<typeof useExpansion>;
 
-/** Threads on the file as a whole and their composer, opened from the file header. */
-function useFileComments(file: () => string, disabled: () => boolean) {
+/**
+ * Threads on the file as a whole and their composer, opened from the file header. `shown`: the threads are
+ * shown here (a part of a file shows them only once); `hideable`: they fold to avatars while comments are hidden.
+ */
+function useFileComments(file: () => string, disabled: () => boolean, shown: () => boolean, hideable: () => boolean) {
   const comments = useComments();
   const [composing, setComposing] = createSignal(false);
   // The comment being written; once sent it is a thread, and the next comment gets a new one.
   const [pending, setPending] = createSignal(comments.newConversation());
-  const conversations = createMemo(() => (disabled() ? [] : comments.conversations(comments.fileThreads(file()), composing() ? pending() : undefined)));
+  const threads = () => (disabled() || !shown() ? [] : comments.fileThreads(file()));
+  const folded = (t: Thread) => hideable() && isFolded(t.id);
+  const conversations = createMemo(() => (disabled() ? [] : comments.conversations(threads().filter((t) => !folded(t)), composing() ? pending() : undefined)));
   return {
     /** The threads, then the comment being written. */
     conversations,
+    /** The threads folded to their avatars. */
+    folded: () => threads().filter(folded),
     canComment: () => !disabled() && !comments.readOnly(),
     composing,
     compose: () => setComposing(true),
     cancel: () => setComposing(false),
     start: async (text: string) => {
-      await comments.start({ kind: "file", file: file() }, text, pending());
+      // A comment just written stays open while the rest are hidden.
+      await comments.start({ kind: "file", file: file() }, text, pending(), unfoldThread);
       setComposing(false);
       setPending(comments.newConversation());
     },
@@ -381,9 +414,10 @@ type Selection = { from: DiffLine; to: DiffLine };
  * and only the selection being dragged (`live`) changes, so no rows move
  * under the pointer.
  */
-function useLineComments(file: () => DiffFile, lines: () => DiffLine[], disabled: () => boolean) {
+function useLineComments(file: () => DiffFile, lines: () => DiffLine[], disabled: () => boolean, hideable: () => boolean) {
   const comments = useComments();
   const threads = createMemo(() => (disabled() ? new Map<string, Thread[]>() : comments.lineThreads(file().path)));
+  const folded = (t: Thread) => hideable() && isFolded(t.id);
   const anchorOf = (line: DiffLine): LineAnchor => ({ kind: "line", file: file().path, ...lineOf(line) });
   const keyOf = (line: DiffLine) => lineKey(anchorOf(line));
   const order = createMemo(() => new Map(lines().map((l, i) => [keyOf(l), i])));
@@ -465,12 +499,16 @@ function useLineComments(file: () => DiffFile, lines: () => DiffLine[], disabled
     anchorOf,
     keyOf,
     canComment: () => !disabled() && !comments.readOnly(),
+    hideable,
     setHost: (el: HTMLElement) => (host = el),
     /** The shown line with this `data-line-key`. */
     lineOf: (key: string) => byKey().get(key),
     hasSelection: () => !!shown(),
     /** The threads under a line, then the comment being written on the selection that ends there. */
-    conversationsOf: (line: DiffLine) => comments.conversations(threads().get(keyOf(line)) ?? [], composed()?.last === line ? pending() : undefined),
+    conversationsOf: (line: DiffLine) =>
+      comments.conversations((threads().get(keyOf(line)) ?? []).filter((t) => !folded(t)), composed()?.last === line ? pending() : undefined),
+    /** The threads under a line folded to their avatars, while comments are hidden. */
+    foldedOf: (line: DiffLine) => (threads().get(keyOf(line)) ?? []).filter(folded),
     /** Pointer down in a line's gutter: starts a selection there, or extends the current one with shift. */
     press: (e: PointerEvent, line: DiffLine) => {
       if (e.button !== 0 || disabled() || comments.readOnly()) return;
@@ -508,7 +546,8 @@ function useLineComments(file: () => DiffFile, lines: () => DiffLine[], disabled
     setDraft,
     cancel,
     start: async (text: string) => {
-      await comments.start(selectionAnchor(), text, pending());
+      // A comment just written stays open while the rest are hidden.
+      await comments.start(selectionAnchor(), text, pending(), unfoldThread);
       cancel();
       setPending(comments.newConversation());
     },
@@ -517,8 +556,8 @@ function useLineComments(file: () => DiffFile, lines: () => DiffLine[], disabled
 
 type LineComments = ReturnType<typeof useLineComments>;
 
-function UnifiedTable(props: { file: DiffFile; blocks: Block[]; expansion: Expansion; marks: Marks; noComments?: boolean }) {
-  const lc = useLineComments(() => props.file, () => shownLines(props.blocks), () => !!props.noComments);
+function UnifiedTable(props: { file: DiffFile; blocks: Block[]; expansion: Expansion; marks: Marks; noComments?: boolean; hideable?: boolean }) {
+  const lc = useLineComments(() => props.file, () => shownLines(props.blocks), () => !!props.noComments, () => !!props.hideable);
   const chunks = createMemo(() =>
     chunked(props.blocks, (lines, first) => lines.map((line, i): [UnifiedRow, number] => [unifiedRow(line), first + i])),
   );
@@ -547,6 +586,7 @@ function UnifiedTable(props: { file: DiffFile; blocks: Block[]; expansion: Expan
                     <td class="marker" onPointerDown={(e) => lc.press(e, row.line)}>
                       {marker(row.line)}
                       <AddCommentButton lc={lc} line={row.line} />
+                      <ThreadAvatars threads={lc.foldedOf(row.line)} />
                     </td>
                     <td class="code" innerHTML={row.line.html} />
                   </tr>
@@ -559,8 +599,8 @@ function UnifiedTable(props: { file: DiffFile; blocks: Block[]; expansion: Expan
   );
 }
 
-function SplitTable(props: { file: DiffFile; blocks: Block[]; expansion: Expansion; marks: Marks; noComments?: boolean }) {
-  const lc = useLineComments(() => props.file, () => shownLines(props.blocks), () => !!props.noComments);
+function SplitTable(props: { file: DiffFile; blocks: Block[]; expansion: Expansion; marks: Marks; noComments?: boolean; hideable?: boolean }) {
+  const lc = useLineComments(() => props.file, () => shownLines(props.blocks), () => !!props.noComments, () => !!props.hideable);
   const key = (line: DiffLine | null) => (line ? lc.keyOf(line) : undefined);
   const press = (e: PointerEvent, line: DiffLine | null) => line && lc.press(e, line);
   const chunks = createMemo(() =>
@@ -594,6 +634,8 @@ function SplitTable(props: { file: DiffFile; blocks: Block[]; expansion: Expansi
                     >
                       {row.left?.oldNumber}
                       <Show when={row.left}>{(l) => <AddCommentButton lc={lc} line={l()} />}</Show>
+                      {/* An unchanged line's threads are on its new side. */}
+                      <Show when={row.left !== row.right && row.left}>{(l) => <ThreadAvatars threads={lc.foldedOf(l())} />}</Show>
                     </td>
                     <td class={`code ${row.left?.kind ?? "empty"}`} innerHTML={row.left?.html ?? ""} data-line-key={key(row.left)} />
                     <td
@@ -604,6 +646,7 @@ function SplitTable(props: { file: DiffFile; blocks: Block[]; expansion: Expansi
                     >
                       {row.right?.newNumber}
                       <Show when={row.right !== row.left && row.right}>{(r) => <AddCommentButton lc={lc} line={r()} />}</Show>
+                      <Show when={row.right}>{(r) => <ThreadAvatars threads={lc.foldedOf(r())} />}</Show>
                     </td>
                     <td class={`code ${row.right?.kind ?? "empty"}`} innerHTML={row.right?.html ?? ""} data-line-key={key(row.right)} />
                   </tr>
@@ -816,6 +859,7 @@ function LineThreads(props: { line: DiffLine; lc: LineComments; cols: number }) 
                   conversation={c}
                   first={{ initialText: props.lc.draft(), onTextChange: props.lc.setDraft, start: props.lc.start, cancel: props.lc.cancel }}
                   onHover={(on) => props.lc.hover(on ? (threadAnchor() ?? null) : null)}
+                  hideable={props.lc.hideable()}
                 />
               );
             }}
@@ -830,7 +874,8 @@ function LineThreads(props: { line: DiffLine; lc: LineComments; cols: number }) 
  * A thread in a diff, as a card on the code column (styles.css, .inline-card): a head naming what it is on and how
  * it stands, then the thread. A click on the head folds the card to its head (slide.ts), the first message showing
  * in it then, as a margin card does; a new comment's card does not fold. `ranged`: on several lines (the label is
- * then a `.range-label`).
+ * then a `.range-label`). `hideable`: while comments are hidden, a click on the head folds the card back to
+ * its avatar beside the line.
  */
 function InlineCard(props: {
   label: string;
@@ -839,6 +884,7 @@ function InlineCard(props: {
   ranged?: boolean;
   class?: string;
   onHover?: (on: boolean) => void;
+  hideable?: boolean;
 }) {
   const thread = () => props.conversation.thread();
   const collapsed = () => thread() !== undefined && isThreadCollapsed(thread()!.id);
@@ -868,12 +914,14 @@ function InlineCard(props: {
           <button
             class="inline-card-head"
             onClick={() => {
+              if (props.hideable && commentsHidden()) return foldThread(t().id);
               slide.byClick();
               toggleThreadCollapsed(t().id);
             }}
-            title={collapsed() ? "Expand" : "Collapse"}
+            title={props.hideable && commentsHidden() ? "Hide again" : collapsed() ? "Expand" : "Collapse"}
             aria-expanded={!collapsed()}
           >
+            <ThreadAvatar thread={t()} />
             {label()}
             {/* The first message, shown while the card is folded (styles.css). */}
             <span class="inline-excerpt" aria-hidden={!collapsed()}>

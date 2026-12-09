@@ -225,7 +225,8 @@ export function isNoise(path: string): boolean {
 }
 
 /**
- * Parses `path`, `path:from-to` or `path:line` as written after `@diff`.
+ * Parses `path`, `path:from-to` or `path:line` as written after `@diff`, and
+ * `path:old:from-to` (or `path:old:line`) for lines of the old version.
  * The path may contain spaces; a malformed range (`path:12-`) is rejected
  * rather than taken as part of the path.
  */
@@ -234,12 +235,31 @@ export function parseDiffRef(text: string): DiffRef | null {
   if (!t) return null;
   const colon = t.lastIndexOf(":");
   if (colon < 0) return { path: t };
-  const path = t.slice(0, colon);
+  let path = t.slice(0, colon);
   const range = t.slice(colon + 1).match(/^(\d+)(?:-(\d+))?$/);
   if (!range) return /^[\d-]*$/.test(t.slice(colon + 1)) || !path ? null : { path: t };
+  const old = path.endsWith(":old");
+  if (old) path = path.slice(0, -":old".length);
   if (!path) return null;
   const from = Number(range[1]);
-  return { path, from, to: range[2] !== undefined ? Number(range[2]) : from };
+  return { path, from, to: range[2] !== undefined ? Number(range[2]) : from, ...(old ? { side: "old" as const } : {}) };
+}
+
+/** A reference as it is written: `src/a.ts:12-40`, `src/a.ts:old:3`, `src/a.ts`. */
+export function formatDiffRef(ref: DiffRef): string {
+  if (ref.from === undefined || ref.to === undefined) return ref.path;
+  const range = ref.from === ref.to ? `${ref.from}` : `${ref.from}-${ref.to}`;
+  return `${ref.path}:${ref.side === "old" ? "old:" : ""}${range}`;
+}
+
+/** The file of the diff a reference names: by its path, or its old path (a renamed or deleted file). */
+export function findDiffFile(diff: DiffFile[], path: string): DiffFile | undefined {
+  return diff.find((f) => f.path === path) ?? diff.find((f) => f.oldPath === path);
+}
+
+/** Which numbers a reference's range is in: the old version's with `old:`, and always for a deleted file. */
+export function refSide(file: DiffFile, ref: DiffRef): "old" | "new" {
+  return ref.side === "old" || file.status === "deleted" ? "old" : "new";
 }
 
 /** Context lines kept around a referenced range in embedded snippets. */
@@ -249,13 +269,13 @@ const SNIPPET_CONTEXT = 2;
  * Resolves a `@diff` reference against the parsed diff: the file with only the
  * hunks overlapping the range, each trimmed to the range plus a little
  * context. Ranges are in new-file line numbers, or old-file numbers for
- * deleted files. Returns null when nothing matches.
+ * deleted files and `old:` ranges. Returns null when nothing matches.
  */
 export function resolveDiffRef(diff: DiffFile[], ref: DiffRef): DiffFile | null {
-  const file = diff.find((f) => f.path === ref.path || f.oldPath === ref.path);
+  const file = findDiffFile(diff, ref.path);
   if (!file) return null;
   if (ref.from === undefined || ref.to === undefined) return file;
-  const side = file.status === "deleted" ? "oldNumber" : "newNumber";
+  const side = refSide(file, ref) === "old" ? "oldNumber" : "newNumber";
   const inRange = (l: DiffLine) => l[side] !== null && l[side]! >= ref.from! && l[side]! <= ref.to!;
   const hunks = file.hunks.flatMap((h) => {
     const first = h.lines.findIndex(inRange);
@@ -267,7 +287,8 @@ export function resolveDiffRef(diff: DiffFile[], ref: DiffRef): DiffFile | null 
   return { ...file, hunks };
 }
 
-function sliceHunk(hunk: Hunk, start: number, end: number): Hunk {
+/** Lines `start..end - 1` of a hunk, as a hunk of their own. */
+export function sliceHunk(hunk: Hunk, start: number, end: number): Hunk {
   const lines = hunk.lines.slice(start, end);
   return {
     header: hunk.header,

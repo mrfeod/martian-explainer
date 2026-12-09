@@ -2,6 +2,10 @@
 // (runs of changed rows, files, comment threads) are found by their classes
 // under the page's root, in document order, which is also top-to-bottom.
 //
+// A "file" here is a `section.diff`, told by its `data-nav` (or its path): on
+// the guide's view of the Code page it is a part of a file, and one file has
+// several.
+//
 // A step goes through an ordered list of stops, and one function, `locate`,
 // says where the reader is in it: how many stops are behind them. The next
 // stop, the previous one and the toolbar's "change N of M" all come from that
@@ -18,7 +22,10 @@
 const CHANGE = "tr.chg-start";
 const FILE = "section.diff";
 const COLLAPSED = `${FILE}.collapsed`;
-const THREAD = "tr.comment-row, .file-threads";
+const THREAD = "tr.comment-row, .file-threads:not(.folded), .thread-avatars";
+
+/** What a file is told by: its `data-nav`, else its path. */
+const navId = (el: HTMLElement) => el.dataset.nav ?? el.dataset.path;
 
 /** Gap between the sticky headers and a target scrolled to. */
 const MARGIN = 64;
@@ -134,7 +141,7 @@ export function createCodeNav(root: () => HTMLElement | undefined) {
     const stops = open(selector);
     // The few collapsed files are put in among the many targets; no target is inside one of them.
     for (const file of all(COLLAPSED)) {
-      if (count(file.dataset.path!) === 0) continue;
+      if (count(navId(file)!) === 0) continue;
       let lo = 0;
       let hi = stops.length;
       while (lo < hi) {
@@ -156,7 +163,7 @@ export function createCodeNav(root: () => HTMLElement | undefined) {
     return !!stop;
   };
 
-  const fileOf = (path: string) => all(FILE).find((f) => f.dataset.path === path);
+  const fileOf = (path: string) => all(FILE).find((f) => navId(f) === path);
 
   return {
     /** Moves to the next/previous change, or collapsed file with changes; returns false when there is none. `count`: the changes of a file. */
@@ -200,7 +207,7 @@ export function createCodeNav(root: () => HTMLElement | undefined) {
     },
     /** A file was opened, in whatever way: it is no longer a collapsed file the reader has stopped at. */
     opened(path: string) {
-      if (focusedFile?.dataset.path !== path) return;
+      if (!focusedFile || navId(focusedFile) !== path) return;
       focusedFile.classList.remove("file-focus");
       focusedFile = null;
     },
@@ -211,9 +218,13 @@ export function createCodeNav(root: () => HTMLElement | undefined) {
      */
     currentFile(): string | undefined {
       const place = here();
-      if (place) return place.el.closest<HTMLElement>(FILE)?.dataset.path;
+      if (place) {
+        const file = place.el.closest<HTMLElement>(FILE);
+        return file ? navId(file) : undefined;
+      }
       const files = all(FILE);
-      return files[Math.max(0, countAbove(files, line()) - 1)]?.dataset.path;
+      const file = files[Math.max(0, countAbove(files, line()) - 1)];
+      return file ? navId(file) : undefined;
     },
     /** The reader is in this file. At the top of a page where nothing was visited they are not in any yet. */
     inFile(path: string): boolean {
@@ -239,7 +250,7 @@ export function createCodeNav(root: () => HTMLElement | undefined) {
       let index = 0;
       let total = 0;
       stops.forEach((el, i) => {
-        const changes = el.matches(FILE) ? count(el.dataset.path!) : 1;
+        const changes = el.matches(FILE) ? count(navId(el)!) : 1;
         total += changes;
         if (i < behind) index += changes;
       });

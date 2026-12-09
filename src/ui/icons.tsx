@@ -119,3 +119,18 @@ export const ArrowDownIcon = () => (
     <path fill-rule="evenodd" clip-rule="evenodd" d={ARROW_UP} transform="rotate(180 8 8)" />
   </Icon>
 );
+
+// Drawn for mex on the same 16px grid as the Gravity UI icons above.
+
+/** Who wrote a thread's first message (ThreadAvatar): the reviewer. */
+export const PersonIcon = glyph(
+  "M8 7.5a3 3 0 1 0 0-6a3 3 0 0 0 0 6M2.5 13.25C2.5 10.9 5 9 8 9s5.5 1.9 5.5 4.25c0 .69-.56 1.25-1.25 1.25h-8.5c-.69 0-1.25-.56-1.25-1.25",
+);
+
+/** Who wrote a thread's first message (ThreadAvatar): the agent. */
+export const SparkleIcon = glyph("M8 1c.4 4.2 2.8 6.6 7 7c-4.2.4-6.6 2.8-7 7c-.4-4.2-2.8-6.6-7-7c4.2-.4 6.6-2.8 7-7");
+
+/** Hides or shows every comment thread of the Code page. */
+export const CommentsIcon = glyph(
+  "M3.5 2A2.5 2.5 0 0 0 1 4.5v5A2.5 2.5 0 0 0 3.5 12H4v1.75a.75.75 0 0 0 1.2.6L8.5 12h4A2.5 2.5 0 0 0 15 9.5v-5A2.5 2.5 0 0 0 12.5 2zm0 1.5h9a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H8.25a.75.75 0 0 0-.45.15L5.5 12.25v-1a.75.75 0 0 0-.75-.75H3.5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1",
+);

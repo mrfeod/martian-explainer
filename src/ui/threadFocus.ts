@@ -17,6 +17,7 @@ import { anchorFile, describeAnchor } from "../core/anchor.ts";
 import { useReview } from "./review.tsx";
 import { filesTop, readingLine, scrollPageBy } from "./codeNav.ts";
 import { expandThread } from "./components/TextComments.tsx";
+import { unfoldThread } from "./hiddenThreads.ts";
 
 const [request, setRequest] = createSignal<Thread | null>(null);
 
@@ -54,6 +55,8 @@ export function useThreadFocus(): (thread: Thread) => void {
   return (thread) => {
     // A collapsed margin card does not render its thread.
     if (thread.anchor.kind === "text" || thread.anchor.kind === "decision") expandThread(thread.id);
+    // A thread of the diff folded to its avatar while comments are hidden.
+    else unfoldThread(thread.id);
     const here = findThread(thread.id);
     // A thread on a decision is on show beside it even while the decision is collapsed;
     // the Decisions page opens it on request, so that the quoted passage shows too.

@@ -158,6 +158,19 @@ export class Comments {
   }
 
   /**
+   * A thread the agent opens on the code (`mex comment`): its remark is the
+   * first message, and there is nothing to answer until the reviewer replies.
+   */
+  open(anchor: Anchor, text: string): Thread {
+    const thread: Thread = { id: this.nextId++, anchor, messages: [] };
+    this.threads.push(thread);
+    thread.messages.push(this.message("agent", text));
+    this.save();
+    this.changed();
+    return thread;
+  }
+
+  /**
    * The reply to a thread: the agent's (`mex answer`) or the answerer's. The
    * `@change` lines it ends with are not part of the answer: they note the
    * changes the thread asks for (see `splitChanges`).

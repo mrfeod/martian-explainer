@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { loadDecisions } from "../core/decisions.ts";
+import { GUIDE_FILE } from "../core/guide.ts";
 import type { CommentEvent } from "../core/types.ts";
 import type { Comments } from "./comments.ts";
 import type { AgentSession, OpenSession } from "./session.ts";
@@ -195,7 +196,7 @@ export class Answerer {
 
 const INSTRUCTIONS = `You answer a reviewer's questions about a code change. The reviewer reads an explanation of the change in a web UI and leaves comments on lines of the diff, on files, on passages of the explanation and on the decisions logged while the change was made. The project is the current directory; you can read its files but never change anything.
 
-The first message is the review: the change and its explanation. Each message after it is one comment, as JSON: {"id","anchor","text","history"}. \`anchor\` is one of: lines of the diff ({"kind":"line","file","side","line"}; \`side\` is \`old\` for deleted lines, \`new\` otherwise; a range of lines also has \`startSide\` and \`startLine\` and runs from there to \`side\`/\`line\` in the order of the unified diff, so it may start in deleted lines and end in added ones - read the whole range), a file as a whole ({"kind":"file","file"}), a passage of the explanation ({"kind":"text","aspect","quote"}), or a logged decision ({"kind":"decision","decision","question"}: the decision as a whole, or with \`quote\` that passage of it; such a comment also has \`decision\`, the logged decision in full: what was decided, why, the options not taken, the files it shaped). \`history\` holds the earlier messages of the same thread, and \`changes\`, when there are any, the changes to the code this thread has noted so far, each with its \`id\` (see below).
+The first message is the review: the change and its explanation. Each message after it is one comment, as JSON: {"id","anchor","text","history"}. \`anchor\` is one of: lines of the diff ({"kind":"line","file","side","line"}; \`side\` is \`old\` for deleted lines, \`new\` otherwise; a range of lines also has \`startSide\` and \`startLine\` and runs from there to \`side\`/\`line\` in the order of the unified diff, so it may start in deleted lines and end in added ones - read the whole range), a file as a whole ({"kind":"file","file"}), a passage of the explanation ({"kind":"text","aspect","quote"}), or a logged decision ({"kind":"decision","decision","question"}: the decision as a whole, or with \`quote\` that passage of it; such a comment also has \`decision\`, the logged decision in full: what was decided, why, the options not taken, the files it shaped). \`history\` holds the earlier messages of the same thread (a thread may start with a remark the agent that explained the change left on the code: then the comment answers that remark), and \`changes\`, when there are any, the changes to the code this thread has noted so far, each with its \`id\` (see below).
 
 Your whole reply is shown to the reviewer as the answer, as it is written. So write only the answer, in markdown: no preamble, nothing about what you are about to do. Answer from the review you were given when it is enough; look into the files only when the question needs it, and write nothing before you have looked. Answer concretely. Keep the answer short: three to five sentences, under 600 characters, unless the question asks for detail.
 
@@ -221,14 +222,16 @@ async function reviewMessage(reviewDir: string, round: string): Promise<string> 
         .join("\n")
     : "";
   const previous = read(path.join(roundDir, "previous.md"));
+  const guide = read(path.join(roundDir, GUIDE_FILE));
   const decisions = await decisionLog(reviewDir, round);
   const ready = "Reply with the single word: ready";
-  if (diff.length + aspects.length + previous.length + decisions.length > MAX_INLINE) {
-    return `The review is in ${roundDir}: read \`diff.patch\` (the change) and every file in \`aspects/\` (the explanation the reviewer reads) now${previous ? ", and `previous.md` (the previous round of this review)" : ""}. ${ready}`;
+  if (diff.length + aspects.length + guide.length + previous.length + decisions.length > MAX_INLINE) {
+    return `The review is in ${roundDir}: read \`diff.patch\` (the change) and every file in \`aspects/\` (the explanation the reviewer reads) now${guide ? ", `guide.md` (the order in which the reviewer reads the diff)" : ""}${previous ? ", and `previous.md` (the previous round of this review)" : ""}. ${ready}`;
   }
   return [
     `The change under review:\n\n<diff>\n${diff}\n</diff>`,
-    `The explanation of it that the reviewer reads:\n\n${aspects}`,
+    aspects && `The explanation of it that the reviewer reads:\n\n${aspects}`,
+    guide && `The order in which the reviewer reads the diff, step by step (\`@diff\` lines name the parts of the diff):\n\n<guide>\n${guide}\n</guide>`,
     previous && `The previous round of this review, which this one follows up on:\n\n<previous>\n${previous}\n</previous>`,
     decisions && `Decisions logged while the change was made:\n\n<decisions>\n${decisions}\n</decisions>`,
     ready,

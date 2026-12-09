@@ -1,0 +1,421 @@
+diff --git a/core/filter-query.ts b/core/filter-query.ts
+new file mode 100644
+index 0000000..009a1ea
+--- /dev/null
++++ b/core/filter-query.ts
+@@ -0,0 +1,71 @@
++import type { Post } from './post.ts'
++
++export type Query =
++  | { type: 'and' | 'or'; left: Query; right: Query }
++  | { type: 'not'; query: Query }
++  | { type: 'term'; name: string; value: string }
++  | { type: 'text'; pattern: RegExp }
++
++export class QueryError extends Error {
++  constructor(
++    message: string,
++    public position: number
++  ) {
++    super(message)
++  }
++}
++
++const TERMS: Record<string, (post: Post, value: string) => boolean | undefined> = {
++  has: (post, value) => (value === 'link' ? links(post).length > 0 : post.media.some(i => i.type === value)),
++  is: (post, value) => (value === 'repost' ? post.repost : undefined),
++  lang: (post, value) => (post.lang ? post.lang === value : undefined),
++  link: (post, value) => links(post).some(url => url.includes(value)),
++  title: (post, value) => textPattern(value).test(post.title ?? '')
++}
++
++/** Text in quotes matches whole words; a star matches a part of a word. */
++function textPattern(text: string): RegExp {
++  let source = text
++    .split('*')
++    .map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
++    .join('[\\p{L}\\p{N}]*')
++  return new RegExp(`(?<![\\p{L}\\p{N}])${source}(?![\\p{L}\\p{N}])`, 'iu')
++}
++
++function links(post: Post): string[] {
++  return [post.url, ...post.text.matchAll(/https?:\/\/\S+/g)].map(String)
++}
++
++export function parseQuery(input: string): Query {
++  let tokens = tokenize(input)
++  let query = parseOr(tokens)
++  if (tokens.length > 0) {
++    throw new QueryError(`Unexpected ${tokens[0]!.value}`, tokens[0]!.position)
++  }
++  return query
++}
++
++/**
++ * `undefined` means the post has no data to answer the query, like `lang:en`
++ * for a post without a language. Callers decide what to do with it.
++ */
++export function matchQuery(query: Query, post: Post): boolean | undefined {
++  switch (query.type) {
++    case 'and': {
++      let left = matchQuery(query.left, post)
++      return left === false ? false : and(left, matchQuery(query.right, post))
++    }
++    case 'or': {
++      let left = matchQuery(query.left, post)
++      return left === true ? true : or(left, matchQuery(query.right, post))
++    }
++    case 'not': {
++      let inner = matchQuery(query.query, post)
++      return inner === undefined ? undefined : !inner
++    }
++    case 'term':
++      return TERMS[query.name]!(post, query.value)
++    case 'text':
++      return query.pattern.test(`${post.title ?? ''}\n${post.text}`)
++  }
++}
+diff --git a/core/filter.ts b/core/filter.ts
+index 3f8d4b4..14649bd 100644
+--- a/core/filter.ts
++++ b/core/filter.ts
+@@ -1,4 +1,5 @@
+-import { matchLegacyQuery } from './legacy-query.ts'
++import { parseQuery, matchQuery } from './filter-query.ts'
++import { getFeed } from './feed.ts'
+ import type { Post } from './post.ts'
+ import { store } from './store.ts'
+ 
+@@ -7,24 +8,40 @@ export type FilterAction = 'delete' | 'now' | 'later'
+ export interface Filter {
+   id: string
+   action: FilterAction
+-  feedId: string
++  categoryId?: string
++  feedId?: string
+   priority: number
+   query: string
+ }
+ 
+-export function getFilters(feedId: string): Filter[] {
+-  return store.filters.filter(filter => filter.feedId === feedId).sort((a, b) => a.priority - b.priority)
++export type FilterScope = { feedId: string } | { categoryId: string } | { accountId: string } | {}
++
++export function getFilters(scope: FilterScope): Filter[] {
++  return store.filters.filter(filter => sameScope(filter, scope)).sort((a, b) => a.priority - b.priority)
++}
++
++/** Filters of the feed first, then of its category, its account, and all feeds. */
++export function filtersForPost(post: Post): Filter[] {
++  let feed = getFeed(post.feedId)
++  return [
++    ...getFilters({ feedId: feed.id }),
++    ...(feed.categoryId ? getFilters({ categoryId: feed.categoryId }) : []),
++    ...(feed.accountId ? getFilters({ accountId: feed.accountId }) : []),
++    ...getFilters({})
++  ]
+ }
+ 
+ export function applyFilters(post: Post): FilterAction | undefined {
+-  for (let filter of getFilters(post.feedId)) {
+-    if (matchLegacyQuery(filter.query, post)) return filter.action
++  for (let filter of filtersForPost(post)) {
++    // A post which cannot answer the query is kept: deleting is not undoable.
++    if (matchQuery(parseQuery(filter.query), post) === true) return filter.action
+   }
+   return undefined
+ }
+ 
+-export function addFilter(feedId: string, fields: Pick<Filter, 'action' | 'query'>): Filter {
+-  let filter = { id: crypto.randomUUID(), priority: getFilters(feedId).length, feedId, ...fields }
++export function addFilter(scope: FilterScope, fields: Pick<Filter, 'action' | 'query'>): Filter {
++  let filter = { id: crypto.randomUUID(), priority: getFilters(scope).length, ...scope, ...fields }
+   store.filters.push(filter)
++  recalcPosts(scope)
+   return filter
+ }
+diff --git a/core/menu.ts b/core/menu.ts
+index 4f9383b..50b1901 100644
+--- a/core/menu.ts
++++ b/core/menu.ts
+@@ -7,9 +7,9 @@ export interface MenuItem {
+   unread: number
+ }
+ 
+-/** Feeds listed in the Read later menu. */
++/** Feeds listed in the Read later menu: later by themselves or by their own filter. */
+ export function laterMenu(): MenuItem[] {
+   return getFeeds()
+-    .filter(feed => feed.reading === 'later' || getFilters(feed.id).some(i => i.action === 'later'))
++    .filter(feed => feed.reading === 'later' || getFilters({ feedId: feed.id }).some(i => i.action === 'later'))
+     .map(feed => ({ feedId: feed.id, title: feed.title, unread: feed.unreadLater }))
+ }
+diff --git a/core/post.ts b/core/post.ts
+index 292c636..6d54dd6 100644
+--- a/core/post.ts
++++ b/core/post.ts
+@@ -1,5 +1,5 @@
+ import { getFeed } from './feed.ts'
+-import { applyFilters } from './filter.ts'
++import { applyFilters, type FilterScope } from './filter.ts'
+ import { store } from './store.ts'
+ 
+ export interface Post {
+@@ -15,11 +15,27 @@ export interface Post {
+   url?: string
+ }
+ 
+-/** Moves saved posts of a feed after a change of the feed's reading. */
+-export function recalcPosts(feedId: string): void {
+-  for (let post of store.posts.values()) {
+-    if (post.feedId !== feedId) continue
+-    let action = applyFilters(post) ?? getFeed(feedId).reading
+-    if (action !== 'delete') post.reading = action
++/**
++ * Applies the filters again to saved posts. Called after every change of
++ * a feed's reading, a move of a feed to another category, and a filter edit.
++ */
++export function recalcPosts(scope: FilterScope): number {
++  let changed = 0
++  for (let post of postsIn(scope)) {
++    if (post.read) continue
++    let action = applyFilters(post) ?? getFeed(post.feedId).reading
++    if (action === 'delete') {
++      store.posts.delete(post.id)
++      changed += 1
++    } else if (post.reading !== action) {
++      post.reading = action
++      changed += 1
++    }
+   }
++  return changed
++}
++
++/** How many unread posts `recalcPosts` would change, for the filter popup. */
++export function previewRecalc(scope: FilterScope): number {
++  return postsIn(scope).filter(post => !post.read && (applyFilters(post) ?? post.reading) !== post.reading).length
+ }
+diff --git a/core/refresh.ts b/core/refresh.ts
+index 1690cef..1d7f6f4 100644
+--- a/core/refresh.ts
++++ b/core/refresh.ts
+@@ -1,6 +1,5 @@
+ import { getFeeds, loadPosts } from './feed.ts'
+-import { getFilters } from './filter.ts'
+-import { matchLegacyQuery } from './legacy-query.ts'
++import { applyFilters } from './filter.ts'
+ import { store } from './store.ts'
+ 
+ export async function refreshPosts(): Promise<void> {
+@@ -8,8 +7,7 @@ export async function refreshPosts(): Promise<void> {
+     let posts = await loadPosts(feed)
+     for (let post of posts) {
+       if (store.posts.has(post.id)) continue
+-      let filter = getFilters(feed.id).find(i => matchLegacyQuery(i.query, post))
+-      let action = filter?.action ?? feed.reading
++      let action = applyFilters(post) ?? feed.reading
+       if (action === 'delete') continue
+       store.posts.set(post.id, { ...post, reading: action })
+     }
+diff --git a/core/router.ts b/core/router.ts
+index 673b32e..15f2fc0 100644
+--- a/core/router.ts
++++ b/core/router.ts
+@@ -2,6 +2,7 @@ export const routes = {
+   accounts: '/settings/accounts',
+   categories: '/settings/categories',
+   feed: '/feeds/:id',
++  filters: '/settings/filters',
+   home: '/',
+   later: '/later',
+   posts: '/settings/posts'
+diff --git a/core/schema.ts b/core/schema.ts
+index e182f2e..5923445 100644
+--- a/core/schema.ts
++++ b/core/schema.ts
+@@ -20,7 +20,8 @@ export const postSchema = object({
+ export const filterSchema = object({
+   id: string(),
+   action: oneOf(['delete', 'now', 'later']),
+-  feedId: string(),
++  categoryId: optional(string()),
++  feedId: optional(string()),
+   priority: number(),
+   query: string()
+ })
+diff --git a/core/test/filter-query.test.ts b/core/test/filter-query.test.ts
+new file mode 100644
+index 0000000..372acf9
+--- /dev/null
++++ b/core/test/filter-query.test.ts
+@@ -0,0 +1,31 @@
++import { equal, throws } from 'node:assert/strict'
++import { test } from 'node:test'
++
++import { matchQuery, parseQuery, QueryError } from '../filter-query.ts'
++import { testPost } from './utils.ts'
++
++function check(query: string, post: Parameters<typeof testPost>[0]): boolean | undefined {
++  return matchQuery(parseQuery(query), testPost(post))
++}
++
++test('matches whole words', () => {
++  equal(check('"ad"', { text: 'An ad for shoes' }), true)
++  equal(check('"ad"', { text: 'Read this' }), false)
++  equal(check('"ad*"', { text: 'New adverts' }), true)
++})
++
++test('combines terms', () => {
++  equal(check('"erid" or "#ad"', { text: 'Buy now #ad' }), true)
++  equal(check('is:repost and not has:photo', { repost: true }), true)
++  equal(check('title:"sponsored"', { title: 'Sponsored: shoes' }), true)
++})
++
++test('does not answer without data', () => {
++  equal(check('lang:en', { text: 'Hello' }), undefined)
++  equal(check('not lang:en', { text: 'Hello' }), undefined)
++  equal(check('lang:en or "hello"', { text: 'Hello' }), true)
++})
++
++test('reports the position of an error', () => {
++  throws(() => parseQuery('"ad" or'), new QueryError('Unexpected end of query', 7))
++})
+diff --git a/core/test/refresh.test.ts b/core/test/refresh.test.ts
+index 39d65f3..4a89269 100644
+--- a/core/test/refresh.test.ts
++++ b/core/test/refresh.test.ts
+@@ -8,11 +8,19 @@ import { testFeed } from './utils.ts'
+ 
+ test('applies feed filters to new posts', async () => {
+   let feed = testFeed({ posts: [{ text: 'Buy now #ad' }, { text: 'Release notes' }] })
+-  addFilter(feed.id, { action: 'delete', query: '"#ad"' })
++  addFilter({ feedId: feed.id }, { action: 'delete', query: '"#ad"' })
+   await refreshPosts()
+   deepEqual(texts(), ['Release notes'])
+ })
+ 
++test('applies filters for all feeds to new posts', async () => {
++  testFeed({ posts: [{ text: 'Buy now #ad' }] })
++  testFeed({ posts: [{ text: 'Also #ad' }, { text: 'Changelog' }] })
++  addFilter({}, { action: 'delete', query: '"#ad"' })
++  await refreshPosts()
++  deepEqual(texts(), ['Changelog'])
++})
++
+ function texts(): string[] {
+   return [...store.posts.values()].map(post => post.text)
+ }
+diff --git a/unreleased-changes/feature-filters.md b/unreleased-changes/feature-filters.md
+new file mode 100644
+index 0000000..e1b4227
+--- /dev/null
++++ b/unreleased-changes/feature-filters.md
+@@ -0,0 +1,9 @@
++# Filters for categories, accounts and all feeds
++
++Filters used to belong to one feed. Now a filter can also cover a category, an account, or every feed: open **Settings → Filters**, or the settings of a category or an account, and press **Add filter**.
++
++A query is text in quotes and terms like `is:repost`, `has:photo`, or `link:youtube.com`, combined by `and`, `or`, `not`: `"erid" or "#ad"`. Text matches whole words, a star matches a part of a word. **Copy AI prompt** gives rules for any AI, which can write a query for you.
++
++The popup shows how many unread posts the filter will delete or move before you save it.
++
++Filters of a feed run first, then filters of its category, its account, and of all feeds.
+diff --git a/web/main/navbar.svelte b/web/main/navbar.svelte
+index e53b0f7..399e83b 100644
+--- a/web/main/navbar.svelte
++++ b/web/main/navbar.svelte
+@@ -5,6 +5,7 @@
+ 
+ <nav aria-label="Settings">
+   <NavbarItem name="Posts" href={routes.posts} icon="posts" />
++  <NavbarItem name="Filters" href={routes.filters} icon="filter" />
+   <NavbarItem name="Categories" href={routes.categories} icon="folder" />
+   <NavbarItem name="Accounts" href={routes.accounts} icon="account" />
+ </nav>
+diff --git a/web/pages/filters.svelte b/web/pages/filters.svelte
+new file mode 100644
+index 0000000..b8650cb
+--- /dev/null
++++ b/web/pages/filters.svelte
+@@ -0,0 +1,15 @@
++<script lang="ts">
++  import { getFilters } from '../../core/filter.ts'
++  import { openPopup } from '../../core/popup.ts'
++  import Button from '../ui/button.svelte'
++  import FilterRow from '../ui/filter-row.svelte'
++  import Page from '../ui/page.svelte'
++</script>
++
++<Page title="Filters">
++  <p>These filters run on posts of every feed, after the filters of the feed, its category and its account.</p>
++  {#each getFilters({}) as filter (filter.id)}
++    <FilterRow {filter} onclick={() => openPopup('filter', { filterId: filter.id })} />
++  {/each}
++  <Button icon="plus" onclick={() => openPopup('filter', { scope: {} })}>Add filter</Button>
++</Page>
+diff --git a/web/popups/feed.svelte b/web/popups/feed.svelte
+index eafcd91..005bd9a 100644
+--- a/web/popups/feed.svelte
++++ b/web/popups/feed.svelte
+@@ -14,8 +14,8 @@
+ <Popup title={feed.title}>
+   <Segmented value={feed.reading} label="Reading" options={{ now: 'Read now', later: 'Read later' }} onchange={value => setReading(feed.id, value)} />
+   <h2>Filters</h2>
+-  {#each getFilters(feedId) as filter (filter.id)}
++  {#each getFilters({ feedId }) as filter (filter.id)}
+     <FilterRow {filter} onclick={() => openPopup('filter', { filterId: filter.id })} />
+   {/each}
+-  <Button icon="plus" onclick={() => openPopup('filter', { feedId })}>Add filter</Button>
++  <Button icon="plus" onclick={() => openPopup('filter', { scope: { feedId } })}>Add filter</Button>
+ </Popup>
+diff --git a/web/popups/filter.svelte b/web/popups/filter.svelte
+new file mode 100644
+index 0000000..8223740
+--- /dev/null
++++ b/web/popups/filter.svelte
+@@ -0,0 +1,45 @@
++<script lang="ts">
++  import { addFilter, type FilterAction, type FilterScope } from '../../core/filter.ts'
++  import { parseQuery, QueryError } from '../../core/filter-query.ts'
++  import { previewRecalc } from '../../core/post.ts'
++  import { AI_PROMPT } from '../../core/filter-prompt.ts'
++  import Button from '../ui/button.svelte'
++  import Popup from '../ui/popup.svelte'
++  import Segmented from '../ui/segmented.svelte'
++
++  let { scope }: { scope: FilterScope } = $props()
++
++  let query = $state('')
++  let action = $state<FilterAction>('delete')
++  let error = $derived.by(() => {
++    try {
++      parseQuery(query)
++    } catch (e) {
++      if (e instanceof QueryError) return e.message
++      throw e
++    }
++  })
++  let affected = $state(0)
++
++  $effect(() => {
++    let timer = setTimeout(() => {
++      affected = error ? 0 : previewRecalc(scope)
++    }, 300)
++    return () => clearTimeout(timer)
++  })
++</script>
++
++<Popup title="Filter">
++  <label>
++    Posts
++    <input bind:value={query} aria-invalid={!!error} spellcheck="false" />
++  </label>
++  {#if error}<p class="error">{error}</p>{/if}
++  <aside>
++    Ask any AI to write a filter: copy the prompt, add which posts you want to filter, and paste the answer here.
++    <Button icon="copy" onclick={() => navigator.clipboard.writeText(AI_PROMPT)}>Copy AI prompt</Button>
++  </aside>
++  <Segmented bind:value={action} label="Action" options={{ delete: 'Delete', now: 'Read now', later: 'Read later' }} />
++  <p>{action === 'delete' ? 'Deletes' : 'Moves'} {affected} unread {affected === 1 ? 'post' : 'posts'}</p>
++  <Button icon="save" disabled={!!error} onclick={() => addFilter(scope, { action, query })}>Save</Button>
++</Popup>

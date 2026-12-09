@@ -30,7 +30,12 @@ export interface Layout {
   breaks: number[];
 }
 
-export function layoutSlots(file: DiffFile): Layout {
+/**
+ * `fence`: lines of the file's hunks that must not be shown (the guide's other
+ * parts of the file, see guide.ts): expanding stops at them as at a break, so
+ * a window never grows over them.
+ */
+export function layoutSlots(file: DiffFile, fence?: (line: DiffLine) => boolean): Layout {
   const slots: Slot[] = [];
   const breaks: number[] = [];
   const gaps = file.lineCount !== undefined ? diffGaps(file.hunks, file.lineCount) : null;
@@ -41,10 +46,14 @@ export function layoutSlots(file: DiffFile): Layout {
   file.hunks.forEach((hunk, i) => {
     if (gaps) pushGap(i);
     else if (i > 0) breaks.push(slots.length);
-    for (const line of hunk.lines) slots.push({ line, hunk, n: 0, offset: 0 });
+    for (const line of hunk.lines) {
+      // A fenced slot is shut off on both sides: nothing reaches it, nothing crosses it.
+      if (fence?.(line)) breaks.push(slots.length, slots.length + 1);
+      slots.push({ line, hunk, n: 0, offset: 0 });
+    }
   });
   if (gaps) pushGap(file.hunks.length);
-  return { slots, breaks };
+  return { slots, breaks: fence ? [...new Set(breaks)].sort((a, b) => a - b) : breaks };
 }
 
 /** Inclusive slot indexes. */

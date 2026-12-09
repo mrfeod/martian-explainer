@@ -22,11 +22,12 @@ Review directory:
 - `.mex/reviews/<target>/` inside the reviewed project; the skill adds `.mex/reviews/` to `.git/info/exclude` so it never shows up in the project's own diff. A target is a stable name for what is reviewed (`uncommitted`, `branch-<name>`, `pr-12`); `.mex/reviews/current` names the one the other `mex` commands work on
 - `server.json` - `{port, pid, url}` of the running server, written by `mex serve`, removed on stop
 - one directory per round, `NN/`:
-  - `review.json` - `{subject, createdAt, kind, since?, base?, head?, rebased?, baseMoved?}`; `subject` is the human description of what is reviewed ("uncommitted changes", "PR #12: ..."), `kind` is `full` or `incremental`
+  - `review.json` - `{subject, createdAt, kind, since?, base?, head?, rebased?, baseMoved?, diffOnly?, guide?}`; `subject` is the human description of what is reviewed ("uncommitted changes", "PR #12: ..."), `kind` is `full` or `incremental`
   - `diff.patch` - the raw unified diff this round reviews
   - `full.patch`, `previous.md` - incremental rounds only, see "Rounds"
   - `aspects.md` - copy of the prompt file used for this round, so the output can always be traced to the prompt that produced it
   - `aspects/NN-slug.md` - one file per aspect, `NN` gives the order; the UI lists whatever files exist, so aspects appear as they get written
+  - `guide.md` - the reading guide of the round's diff, when one was asked for (`guide` in `review.json`); see "Guide"
   - `media/` - screenshots and videos the agent captured for the aspects; served at `/api/media/<round>/<name>`. Emptied by `--reuse --clear`, kept by `--reuse`
   - `blobs/<id>` - optional: the content of the diff's images, named by the blob ids of its `index` lines; without it they are read from the project's git objects (the fixtures have no project)
   - `threads.json` - the comment threads of the round
@@ -72,6 +73,14 @@ More prose...
 - headings get ids made of their text (lowercase, runs of non-letters/digits replaced by `-`, repeats suffixed `-2`, `-3`...), and links to `#id` are rewritten to `/aspects/<aspect>#id` (`/aspects/<aspect>?round=NN#id` on a past round), so a summary item can link to its section of the details from the main page as well
 - `@diff <path>[:<from>-<to>]` on its own line is replaced by the hunks of that file overlapping the range, trimmed to the range plus 2 lines of context (the whole file diff if no range). Line numbers are of the new version of the file (old version for deleted files). Unknown path or no overlapping hunk renders a visible placeholder instead of failing
 
+Guide (`mex start --guide`, `/mex <what> guide`; with aspects or `--diff-only`):
+- the agent writes a reading guide of the round's `diff.patch` (in an incremental round, of the changes since the previous one): the order in which to read the diff, and its own remarks on the code. The prompt is `guide.md` (built in next to `aspects.md`; a project's `.mex/guide.md` overrides it, `mex customize` copies it there); `mex start` prints `Guide:` and the prompt's path, and the skill writes the guide before the aspects, so the reviewer, who has the code already, gets an order to read it in
+- file format, `NN/guide.md`: steps, each a `## <title>` line, one or two sentences on what is in it and why it is read at that point, and one or more `@diff` lines naming its part of the diff. The order of the steps is the order on the page
+- a reference is `path`, `path:from-to` (new-file numbers; old ones for a deleted file) or `path:old:from-to` (old-file numbers, for lines that were only deleted; `@diff` in aspects takes it too). What it takes of the diff is exact (core/guide.ts): the changed lines in its range, and with a range of new lines also the deleted lines right before them (what those lines replaced; deleted lines at the end of a hunk go with the line before them). A file without a range is taken whole: the only way to name a binary file
+- `mex guide` (the guide on stdin) saves the file only when every reference names a file of `diff.patch` and takes changed lines of it, and no two references overlap (in the numbers of one side, or in a changed line), and every step has its title, text and references; otherwise it prints what to fix. It then prints, as information, the changed lines no step takes, as references: they are shown after the steps
+- the agent's remarks are threads it opens itself: `mex comment <path>:<from>-<to>` (`path:old:...` for deleted lines, `path` for a file as a whole), the text on stdin. The lines must be lines of the diff's hunks. It goes through the server (which owns `threads.json`), as `mex answer` does: a thread whose first message is the agent's, shown in both views of the Code page, listed in `mex threads` and `previous.md` as "opened by the agent", answered like any other when the reviewer replies (the answerer and `mex wait` get the remark in `history`). A thread rather than a part of `guide.md`, so that the guide can be saved again without anything to reconcile with the discussion
+- on the page: the Code page offers "Files | Guide" (`?view=guide`) in the rounds that asked for a guide; it opens on the files, and "Guide" is enabled (with a spinner while the agent writes) once `guide.md` is there. The guide view shows the same diff, cut into parts: each step with its parts, in the order of its references, then "Not in the guide": everything no step takes, by file in the order of the tree, each part labelled so. Every line of the diff is in exactly one part: a hunk is cut where the step that takes its changed lines changes, the unchanged lines between two parts split between them; expanding a part shows unchanged lines of the file but never another part's. A part has the "Viewed" of a file: it marks the part's changed lines (the same marks as a hunk's "Viewed"), so a file whose parts are all viewed is viewed among the files as well. The sidebar lists the steps instead of the tree. Comments work as among the files, with the same threads; a thread on a file as a whole is shown with the file's first part. The whole change of an incremental round has no guide view
+
 Diff viewer (Code page and embedded snippets share it):
 - collapse diffs for lock files, binaries
 - unified plus split toggle (`/code?mode=split`), with Shiki highlighting
@@ -83,12 +92,14 @@ Diff viewer (Code page and embedded snippets share it):
 Code page:
 - a file tree on the left (directories first, single-child directories joined), resizable and collapsible; the diffs follow the tree's order. It highlights the file being read, shows status, `+/-` and comment threads per file, and filters by path or hides viewed files
 - "Viewed" checkbox per file (and per directory in the tree) with a progress counter; a viewed file collapses. Marking the last one shows a short celebration with "Finish review"
-- keyboard: `j`/`k` next/previous change (a run of changed lines, highlighted on the left edge), `n`/`p` file, `u` next unviewed file, `v` viewed and on to the next file, `x` collapse, `]`/`[` comment threads, `c` comment on the current change, `/` filter, `b` tree, `s` unified/split, `?` help
+- keyboard: `j`/`k` next/previous change (a run of changed lines, highlighted on the left edge), `n`/`p` file, `u` next unviewed file, `v` viewed and on to the next file, `x` collapse, `]`/`[` comment threads, `c` comment on the current change, `/` filter, `b` tree, `s` unified/split, `g` files/guide, `h` hide/show comments, `?` help; in the guide view the keys that act on a file act on a part of one
+- "Hide all comments" (the toolbar's last button, `h`), as on GitHub and GitLab: every thread of the diff, the agent's and the reviewer's, folds to the avatar of whoever started it (the agent's violet with a sparkle, the reviewer's grey), in the gutter of the thread's last line, one per thread; a file's threads as a whole fold into a row under its header. A click on an avatar opens that thread, a click on its head folds it back, the button again opens them all. A comment written meanwhile stays open. Works in both views, and the choice is kept in the browser (`localStorage`, per origin: a new server port starts with the comments shown)
 
 Comments:
 - github-like threads; anchored to a line or a range of lines of the diff (click a line number; drag along the numbers or shift+click for a range), to a whole file (the file header's "Comment on file"), to a selected piece of aspect text, or to a logged decision on the Decisions page: a selected piece of its text, or the decision as a whole ("Discuss" in the expanded decision)
 - a new comment or a reply in a thread is answered by the streaming answerer (see the loop below), the answer shows up in the thread while it is being written; without the answerer it is forwarded to the agent and the answer is appended whole
 - a thread in which the reviewer asks for changes to the code notes them (`changes` of the thread, numbered from 1): whoever answers ends the answer with a line `@change: <what to change>` for each new one, and these lines are kept out of the thread's text (`@change 2: <…>` rewords the thread's change 2, `@change 2: none` takes it back). The thread shows its requested changes, and the "Finish review" dialog starts the final review note with them, one line per change, for the reviewer to edit
+- the agent can start a thread on lines or a file of the diff itself (`mex comment`, see "Guide"): its first message is the agent's, and its head shows the agent's avatar
 - saved per round in `threads.json`; reopening a round shows its discussion, and questions left without an answer are handed to the agent again. `mex threads [--round NN]` prints them as markdown (to hand to whoever works on them)
 - only the latest round takes comments; earlier rounds are read-only
 
@@ -97,7 +108,7 @@ Rounds in the UI:
 - an incremental round says what it is reviewed against; its Code page toggles between the changes since the previous round and the whole change (`?diff=full`, no comments there)
 
 Agent ↔ UI loop (agent-agnostic, CLI-based):
-- `mex start "<subject>" --target <name> --base <rev> --head <rev|WORKTREE>` (or `git diff ... | mex start "<subject>"`) - creates the next round of the target (see "Rounds"), copies the prompt into it, prints the kind of round and the list of aspects to generate. `mex start --reuse` works on the latest round of the current target: keeps `diff.patch` and the subject, refreshes `aspects.md` and keeps generated aspects for overwrite (dropping files the prompt no longer defines); `--reuse --clear` removes them. `/mex rerun <aspect>` uses the former, `/mex rerun` the latter
+- `mex start "<subject>" --target <name> --base <rev> --head <rev|WORKTREE>` (or `git diff ... | mex start "<subject>"`) - creates the next round of the target (see "Rounds"), copies the prompt into it, prints the kind of round and the list of aspects to generate. `mex start --reuse` works on the latest round of the current target: keeps `diff.patch` and the subject, refreshes `aspects.md` and keeps generated aspects for overwrite (dropping files the prompt no longer defines); `--reuse --clear` removes them. `/mex rerun <aspect>` uses the former, `/mex rerun` the latter. `--guide` (with a new round, `--reuse`, or the same diff again) asks for a reading guide: `mex guide` saves it, `mex comment` opens the agent's threads on the code
 - the agent runs `mex start` with `--serve` (`mex start ... --serve --agent <claude|codex>`), which after making the round does what `mex serve` does: starts the server in the background and opens the browser. One command, because every command of its own costs the agent a model turn, seconds the reviewer spends waiting for the browser; for the same reason `--base MAIN` (`main`, or `master` without it) saves the agent a look at the branches. Then it saves the aspects one by one with `mex aspect NN`, which writes `aspects/NN-slug.md`
 - after the last aspect the agent runs `mex wait` in a loop
 - `mex wait` blocks until the UI emits an event and prints it as JSON to stdout:
@@ -112,9 +123,10 @@ Skill commands:
 - `/mex <what to review>` - full run; a later run on the same target reviews what changed since the previous round
 - `/mex <what to review> full` - review the whole change again; `fresh` - forget earlier rounds
 - `/mex <what to review> diff-only` - no aspects: only the code diff, open on the Code page, with comments answered as usual. Only the word `diff-only`, anywhere in the request, turns the mode on; `diff` by itself does not
+- `/mex <what to review> guide` - also a reading guide of the diff and the agent's remarks on the code (see "Guide"); goes with `diff-only` too, and `/mex rerun guide` writes only the guide again (`mex start --reuse --diff-only --guide`)
 - `/mex rerun` - regenerate all aspects for the stored diff with the current `aspects.md`
 - `/mex rerun <aspect>` - regenerate one aspect (matched by its number or a part of the question)
-- `/mex:customize` - `mex customize` copies the built-in `aspects.md` and `aspects-followup.md` to the project's `.mex/` (skipping existing ones), so the prompt can be edited per project and tried with `/mex rerun`
+- `/mex:customize` - `mex customize` copies the built-in `aspects.md`, `aspects-followup.md` and `guide.md` to the project's `.mex/` (skipping existing ones), so the prompt can be edited per project and tried with `/mex rerun`
 
 Setup (the plugin is loaded in place from the checkout, so edits apply on the next run):
 - `pnpm install && pnpm run build` in the checkout (`dist/` is not committed); working on mex needs Node 22.6+, since the dev server and the unit tests run the TypeScript sources with `--experimental-strip-types`, while the built plugin runs on Node 20+ (CI checks that)
@@ -131,7 +143,7 @@ Distribution (see README.md, "Install"):
 - each build stamps the version in both `plugin.json` files as `<version>-<commit>`, because installed copies are refreshed only when the version changes
 
 Dev loop without an agent:
-- `fixtures/<name>/` - saved target directories (rounds with a real `diff.patch` plus the generated aspects); `fixtures/sample` has a full round with comments and an incremental round that answers them, `fixtures/images` a diff of images (`mex serve --review fixtures/images`)
+- `fixtures/<name>/` - saved target directories (rounds with a real `diff.patch` plus the generated aspects); `fixtures/sample` has a full round with comments and an incremental round that answers them, `fixtures/images` a diff of images (`mex serve --review fixtures/images`), `fixtures/guide` a diff-only round with its guide
 - `pnpm run dev` - serves `fixtures/sample` with the Vite dev server (hot reload) on top of a `mex serve` process on port 3719
 - `mex serve --review <dir> --no-open` serves any target directory with the built UI
 - `pnpm test` - unit tests for the diff parser, `@diff` resolution and the aspect file format

@@ -8,6 +8,7 @@ import { AspectProblems } from "../components/AspectProblems.tsx";
 import { fileAnchor } from "../components/Diff.tsx";
 import { useComments } from "../comments.tsx";
 import { anchorQuote, describeAnchor } from "../../core/anchor.ts";
+import { formatDiffRef } from "../../core/diff.ts";
 import type { DiffRef, Thread, ThreadRef } from "../../core/types.ts";
 import { ArrowLeftIcon, ArrowRightIcon } from "../icons.tsx";
 
@@ -111,13 +112,9 @@ export function AspectPage() {
 }
 
 function MissingDiff(props: { ref: DiffRef }) {
-  const range = () => (props.ref.from !== undefined ? `:${props.ref.from}-${props.ref.to}` : "");
   return (
     <div class="diff-missing">
-      <code>
-        @diff {props.ref.path}
-        {range()}
-      </code>{" "}
+      <code>@diff {formatDiffRef(props.ref)}</code>{" "}
       does not match anything in the diff.
     </div>
   );

@@ -35,8 +35,11 @@ export interface CommentsApi {
   newConversation: () => Conversation;
   /** The conversations of `threads`, the same object for a thread every time, followed by `pending` while it is not one of them. */
   conversations: (threads: Thread[], pending?: Conversation) => Conversation[];
-  /** Starts a thread. `as` is the conversation the comment was written in: it becomes that thread. */
-  start: (anchor: Anchor, text: string, as?: Conversation) => Promise<void>;
+  /**
+   * Starts a thread. `as` is the conversation the comment was written in: it becomes that thread. `started` gets
+   * the thread's id before the thread is listed.
+   */
+  start: (anchor: Anchor, text: string, as?: Conversation, started?: (id: number) => void) => Promise<void>;
   reply: (threadId: number, text: string) => Promise<void>;
   /** "Finish review" with the final review note. */
   finish: (note: string) => Promise<void>;
@@ -111,10 +114,11 @@ export function CommentsProvider(props: { children: JSX.Element }) {
       });
       return pending && !all.includes(pending) ? [...all, pending] : all;
     },
-    start: async (anchor, text, as) => {
+    start: async (anchor, text, as, started) => {
       // `as` gets the thread's id before the thread is listed, or the thread would be rendered anew. The server's
       // `threads` event can get here before the response, so the threads fetched meanwhile wait for it.
       const posted = postJson<InRound<Thread>>("/api/threads", { anchor, text }).then((thread) => {
+        started?.(thread.id);
         const key = keyOf(thread.round, thread.id);
         if (as && !known.has(key)) {
           known.set(key, as);

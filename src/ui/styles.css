@@ -3201,3 +3201,214 @@ body {
 .theme-switching *::after {
   transition: none !important;
 }
+
+/*
+ * The guide's view of the Code page (CodePage, ?view=guide): each step a title and a sentence or two over its
+ * parts of files, then the rest of the diff under "Not in the guide".
+ */
+.guide-step {
+  margin-bottom: 32px;
+}
+.guide-step-head {
+  max-width: 760px;
+  margin: 8px 0 12px;
+}
+.guide-step-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.guide-step-num {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.guide-step-text {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--fg-muted);
+}
+.guide-step-text:empty {
+  display: none;
+}
+.guide-step.outside .guide-step-title {
+  color: var(--fg-muted);
+}
+/* What part of the file a part of the guide is, in its header after the path. */
+.part-label {
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+/* The steps in the sidebar, as rows of the file tree. */
+.guide-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.guide-step-link {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: calc(100% - 12px);
+  margin: 0 6px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fg);
+  text-align: left;
+  cursor: pointer;
+}
+.guide-step-link:hover {
+  background: var(--hover-bg);
+}
+.guide-step-link.current {
+  background: var(--counter-bg);
+}
+.guide-step-link .guide-step-num {
+  min-width: 16px;
+  text-align: right;
+}
+.guide-step-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.guide-step-link.viewed .guide-step-name {
+  color: var(--fg-muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--strike);
+}
+.guide-step-link.outside .guide-step-name {
+  color: var(--fg-muted);
+}
+.guide-step-count {
+  flex: none;
+  font-size: 12px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Files | Guide: the Guide segment waits, with a spinner while the agent writes the guide. */
+.view-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.segmented button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.view-switch .spinner {
+  width: 10px;
+  height: 10px;
+}
+
+/* "Hide all comments": pressed while they are hidden. */
+.comments-toggle.active {
+  background: var(--raised);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--ring);
+}
+
+/* Who started a thread: the agent (violet, as its name in a thread) or the reviewer. */
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  color: var(--bg);
+}
+.avatar .icon {
+  width: 12px;
+  height: 12px;
+}
+.avatar-agent {
+  background: var(--done);
+}
+.avatar-user {
+  background: var(--fg-muted);
+}
+.inline-card-head .avatar {
+  align-self: center;
+}
+
+/*
+ * Threads folded to avatars while comments are hidden: in the line's gutter (the marker column of the unified
+ * view, the line numbers of its side in the split one), the first at the edge of the code, more overlapping it
+ * towards the numbers. A line with avatars has no "+" there: a press on its numbers still starts a comment.
+ */
+.thread-avatars {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  z-index: 1;
+  display: flex;
+  flex-direction: row-reverse;
+}
+.split .thread-avatars {
+  right: auto;
+  left: 1px;
+  flex-direction: row;
+}
+.thread-avatar {
+  display: flex;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  box-shadow: 0 0 0 2px var(--bg);
+  cursor: pointer;
+  transition: transform 120ms var(--ease-out);
+}
+.thread-avatar:hover {
+  transform: scale(1.1);
+}
+.thread-avatar + .thread-avatar {
+  margin-right: -8px;
+}
+.split .thread-avatar + .thread-avatar {
+  margin-right: 0;
+  margin-left: -8px;
+}
+.diff-table td:has(> .thread-avatars) .add-comment {
+  display: none;
+}
+.file-threads.folded {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+}
+.file-threads.folded .thread-avatars {
+  position: static;
+  flex-direction: row;
+}
+.file-threads.folded .thread-avatar + .thread-avatar {
+  margin-right: 0;
+  margin-left: -8px;
+}
+.folded-label {
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--fg-muted);
+}

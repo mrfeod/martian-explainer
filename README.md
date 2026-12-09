@@ -118,10 +118,11 @@ In Codex, replace `/` with `$`.
 Running `/mex` again on something that was reviewed before starts a new round: only the changes since the previous round, explained by the follow-up prompt.
 
 - `/mex uncommitted changes`, `/mex this branch`, `/mex PR 12`, `/mex last 3 commits` (`[what]` below): review changes made by another session or agent.
-- `/mex:customize` copies the built-in prompts into the project as `.mex/aspects.md` and `.mex/aspects-followup.md`, which then override them for every run in that project. Existing files are left alone.
+- `/mex:customize` copies the built-in prompts into the project as `.mex/aspects.md`, `.mex/aspects-followup.md` and `.mex/guide.md`, which then override them for every run in that project. Existing files are left alone.
 - `/mex rerun [aspect]` regenerates all aspects (or one) for the same diff with the current `aspects.md`, without collecting the diff again.
 - `/mex [what] full` reviews the whole change; `/mex [what] fresh` forgets the earlier rounds.
 - `/mex [what] diff-only` skips the explanation, if you just want our diff tool.
+- `/mex [what] guide` adds a reading guide: the Code page can show the diff in the order to read it, step by step, with the agent's own remarks on the code where you should stop. Goes with `diff-only` too.
 
 ## License
 

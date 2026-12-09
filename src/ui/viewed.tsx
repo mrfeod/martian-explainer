@@ -13,6 +13,8 @@ import { useReview } from "./review.tsx";
 export interface ViewedApi {
   /** Marked as viewed, or every changed line of it is. */
   isViewed: (file: DiffFile) => boolean;
+  /** Marked as viewed as a whole (not only line by line). */
+  isMarked: (file: DiffFile) => boolean;
   /** Marks files as viewed or not. Not viewed also takes the marks off their lines: the files are to be read again. */
   set: (files: DiffFile[], viewed: boolean) => Promise<void>;
   /** A changed line of `file` is marked as viewed. */
@@ -63,6 +65,7 @@ export function ViewedProvider(props: { children: JSX.Element }) {
       }
       return changed;
     },
+    isMarked: (file) => pending().get(file.key)?.value ?? files().has(file.key),
     set: async (list, viewed) => {
       const keys = list.map((f) => f.key);
       const work = [change(keys, viewed, () => postJson(`/api/viewed${query()}`, { keys, viewed }))];

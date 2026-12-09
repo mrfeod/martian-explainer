@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { RequestedChange, Thread } from "./types.ts";
-import { anchorQuote, describeAnchor } from "./anchor.ts";
+import { anchorQuote, describeAnchor, openedByAgent } from "./anchor.ts";
 
-export { describeAnchor };
+export { describeAnchor, openedByAgent };
 
 /** `threads.json` in a round directory: the comment threads of that round. */
 export const THREADS_FILE = "threads.json";
@@ -101,7 +101,7 @@ export function formatThreads(round: string, threads: Thread[], note?: string): 
   if (threads.length === 0) return final ? `${final}\nNo comments were left on the code or the text.\n` : "No comments were left.\n";
   const list = threads
     .map((t) => {
-      const head = `### Thread ${round}/${t.id} · ${describeAnchor(t.anchor)}`;
+      const head = `### Thread ${round}/${t.id} · ${describeAnchor(t.anchor)}${openedByAgent(t) ? " · opened by the agent" : ""}`;
       const quoted = anchorQuote(t.anchor);
       const quote = quoted ? `\n> ${quoted.replace(/\n/g, "\n> ")}\n` : "";
       const messages = t.messages.map((m) => `**${m.author === "user" ? "reviewer" : "agent"}:** ${m.text}`).join("\n\n");

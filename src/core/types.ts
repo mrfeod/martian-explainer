@@ -16,6 +16,25 @@ export interface Review {
   diff: DiffFile[];
   /** The whole change of an incremental round; sent only when asked for (`&full=1`). */
   fullDiff?: DiffFile[];
+  /** The round's reading guide (`guide.md`), once the agent has saved it. */
+  guide?: Guide;
+}
+
+/**
+ * The reading guide of a round (see MVP.md, "Guide"): its diff in steps, in
+ * the order to read it. The page cuts the diff into the steps' parts itself
+ * (`guideChunks` in core/guide.ts), from the same lines it shows.
+ */
+export interface Guide {
+  steps: GuideStep[];
+}
+
+export interface GuideStep {
+  title: string;
+  /** The title and the text rendered as inline markdown. */
+  titleHtml: string;
+  html: string;
+  refs: DiffRef[];
 }
 
 /**
@@ -43,6 +62,8 @@ export interface RoundInfo {
   baseMoved?: boolean;
   /** No aspects are written for this round: it is the diff alone, with its comments. */
   diffOnly?: boolean;
+  /** A reading guide was asked for (`mex start --guide`); `Review.guide` is there once it is written. */
+  guide?: boolean;
 }
 
 export interface Aspect {
@@ -68,10 +89,16 @@ export interface ThreadRef {
   id: number;
 }
 
+/**
+ * `path`, `path:from-to` or `path:old:from-to` (see `parseDiffRef`). Line
+ * numbers are of the new version of the file, of the old one with `side:
+ * "old"` and for a deleted file.
+ */
 export interface DiffRef {
   path: string;
   from?: number;
   to?: number;
+  side?: "old";
 }
 
 export type DiffStatus = "added" | "deleted" | "modified" | "renamed";

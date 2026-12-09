@@ -162,3 +162,22 @@ test("finishing tells the agent what the threads asked for, to compare with the 
   comments.finish("Rename it.");
   assert.deepEqual(await comments.wait(1_000), { type: "finished", note: "Rename it.", changes: [{ thread: id, text: "Rename it." }, { thread: id, text: "Add a test." }] });
 });
+
+test("the agent opens a thread with a remark; the reviewer's reply reaches it with the remark in the history", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "mex-"));
+  const comments = new Comments(dir);
+  const thread = comments.open(anchor, "The order of these two calls matters.");
+  assert.deepEqual(thread.messages.map((m) => [m.author, m.text]), [["agent", "The order of these two calls matters."]]);
+  assert.deepEqual(await comments.wait(50), { type: "timeout" }, "a remark asks nothing");
+  comments.comment("Why?", { threadId: thread.id });
+  assert.deepEqual(await comments.wait(1_000), {
+    type: "comment",
+    id: thread.id,
+    anchor,
+    text: "Why?",
+    history: [{ author: "agent", text: "The order of these two calls matters." }],
+  });
+  comments.answer(thread.id, "Because the second one reads what the first one writes.");
+  const saved = new Comments(dir).state().threads[0];
+  assert.deepEqual(saved.messages.map((m) => m.author), ["agent", "user", "agent"]);
+});

@@ -1,7 +1,8 @@
 // Comment anchors: what a thread is attached to. Shared by the server, the CLI
 // and the UI, so nothing here may touch Node APIs.
 
-import type { Anchor, LineAnchor } from "./types.ts";
+import { findDiffFile, formatDiffRef, refSide } from "./diff.ts";
+import type { Anchor, DiffFile, DiffLine, DiffRef, LineAnchor, Thread } from "./types.ts";
 
 /** The first line of a line anchor: its `startSide`/`startLine`, or the line itself. */
 export function rangeStart(a: LineAnchor): { side: LineAnchor["side"]; line: number } {
@@ -91,4 +92,40 @@ export function parseAnchor(value: unknown): Anchor {
     default:
       throw new Error(`anchor.kind must be "line", "file", "text" or "decision"`);
   }
+}
+
+/** Where a line of the diff is anchored: deleted lines on the `old` side, everything else on `new`. */
+export function lineSide(line: DiffLine): Pick<LineAnchor, "side" | "line"> {
+  return line.kind === "del" ? { side: "old", line: line.oldNumber! } : { side: "new", line: line.newNumber! };
+}
+
+/**
+ * The anchor of a thread the agent opens with `mex comment <ref>`: a file as a
+ * whole (no range), or the lines of the range, which must be lines the diff
+ * shows (of its hunks) on that side. Returns why not otherwise.
+ */
+export function refAnchor(diff: DiffFile[], ref: DiffRef): Anchor | string {
+  const file = findDiffFile(diff, ref.path);
+  if (!file) return `${ref.path} is not in diff.patch of this round.`;
+  if (ref.from === undefined || ref.to === undefined) return { kind: "file", file: file.path };
+  if (ref.from > ref.to) return `${formatDiffRef(ref)}: the range ends before it starts.`;
+  const old = refSide(file, ref) === "old";
+  const lines = file.hunks.flatMap((h) => h.lines);
+  const find = (n: number) => lines.find((l) => (old ? l.oldNumber : l.newNumber) === n);
+  const first = find(ref.from);
+  const last = find(ref.to);
+  if (!first || !last) {
+    const missing = [...new Set([ref.from, ref.to])].filter((n) => !find(n)).join(" and ");
+    const shown = file.hunks.map((h) => (old ? `${h.oldStart}-${h.oldStart + h.oldLines - 1}` : `${h.newStart}-${h.newStart + h.newLines - 1}`)).join(", ");
+    return `${old ? "Old line" : "Line"} ${missing} of ${file.path} is not shown in the diff; its hunks show ${old ? "old " : ""}lines ${shown || "none"}.`;
+  }
+  const end: LineAnchor = { kind: "line", file: file.path, ...lineSide(last) };
+  if (first === last) return end;
+  const start = lineSide(first);
+  return { ...end, startSide: start.side, startLine: start.line };
+}
+
+/** The agent started the thread (`mex comment`): a remark on the code for the reviewer, who may answer it. */
+export function openedByAgent(thread: Thread): boolean {
+  return thread.messages[0]?.author === "agent";
 }

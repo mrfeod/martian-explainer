@@ -194,6 +194,20 @@ export async function startServer(opts: ServerOptions): Promise<ServerInfo> {
         const round = latest();
         return json(res, { ...commentsOf(round).comment(requireText(body.text), { anchor }), round } satisfies InRound<Thread>);
       }
+      if (route === "POST /api/threads/agent") {
+        // `mex comment`: the agent opens a thread on the code with a remark of its own.
+        const body = await readJson<{ anchor: unknown; text: string }>(req);
+        let anchor: Anchor;
+        try {
+          anchor = parseAnchor(body.anchor);
+        } catch (err) {
+          throw new HttpError(400, (err as Error).message);
+        }
+        if (anchor.kind !== "line" && anchor.kind !== "file") throw new HttpError(400, "the agent comments on lines or files of the diff");
+        agent.work();
+        const round = latest();
+        return json(res, { ...commentsOf(round).open(anchor, requireText(body.text)), round } satisfies InRound<Thread>);
+      }
       if (req.method === "POST" && threadMatch) {
         const id = Number(threadMatch[1]);
         const body = await readJson<{ text: string }>(req);

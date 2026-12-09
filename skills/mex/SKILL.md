@@ -1,7 +1,7 @@
 ---
 name: mex
 description: Martian Explainer - explain a code change by aspects in a local web UI. Use when the user runs /mex with what to review (uncommitted changes, this branch, a PR, last N commits) or /mex rerun.
-argument-hint: "[what to review [full | fresh | diff-only] | rerun [aspect]]"
+argument-hint: "[what to review [full | fresh | diff-only | guide] | rerun [aspect] [guide]]"
 disable-model-invocation: true
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/exe/mex *), Bash(git diff *), Bash(git status *), Bash(git rev-parse *), Bash(git log *), Bash(git fetch *), Bash(gh pr *), Read(.mex/reviews/**), Edit(.mex/reviews/**)
 ---
@@ -20,6 +20,8 @@ If `$ARGUMENTS` starts with `rerun`, go to step 2 after one of:
 ${CLAUDE_PLUGIN_ROOT}/exe/mex start --reuse --clear --serve --agent claude   # rerun: all aspects will be rewritten
 ${CLAUDE_PLUGIN_ROOT}/exe/mex start --reuse --serve --agent claude           # rerun <aspect>: the other aspects stay
 ```
+
+`rerun guide` writes only the reading guide again, after `${CLAUDE_PLUGIN_ROOT}/exe/mex start --reuse --diff-only --guide --serve --agent claude`: the aspects, if any, stay as they are.
 
 Otherwise turn the request into a target (a stable name for what is reviewed), a base and a head, and run `mex start` with a short human subject. The CLI takes the diff from git itself. An empty request is `uncommitted changes`; when that fails on an empty diff, it is `this branch`.
 
@@ -51,16 +53,19 @@ If `$ARGUMENTS` ends with `full` (or asks for the whole change, a full review), 
 
 If `$ARGUMENTS` contains the word `diff-only`, add `--diff-only`; the rest of the request says what to review. The round then has no aspects: the reviewer gets the code diff alone and asks questions on it. Nothing else turns this on: the word `diff` by itself is a part of the description (`review the main vs current branch diff` is a normal review of this branch).
 
+If `$ARGUMENTS` contains the word `guide`, add `--guide`, with `diff-only` or without it: besides the aspects (if any) you write a reading guide of the round's diff, the order in which the reviewer should read it, and leave your own remarks on the code. The page shows the code at once and offers the guide as soon as it is saved.
+
 `mex start` prints the round directory (e.g. `.mex/reviews/branch-iterate/02`), what kind of round it is, the prompt file it copied there, the exact list of aspects to write, and last, as `Review UI: <url>`, where the review is open. Rounds of the same target build on each other:
 
 - `Round NN: reviews the whole change` - the first review of this target, or `--full`. Also when the base of the change moved since the previous round (a rebase) and git could not separate the base's changes from the new work; the output then says so, and the round is written like a first review.
 - `Round NN: incremental` - the target was reviewed before and has changed since. `diff.patch` holds only the changes since the previous round, `previous.md` the previous round's comments and summaries, and the prompt is a follow-up prompt that asks how the comments were addressed. When the output says the base of the change moved, `diff.patch` leaves out what came with the new base; in a file it lists as conflicted, conflict markers in the removed lines are the conflict as git left it (between the previous round's version and the new base) and the added lines are how it was resolved.
-- `Unchanged: ...` - nothing changed since the latest round. Write nothing: the reviewer has that round with its discussion back, continue with step 3.
-- `Diff only: ...` (after the line about the round) - a `--diff-only` round. Write nothing here either: the browser is open on the code diff, continue with step 3.
+- `Unchanged: ...` - nothing changed since the latest round. Write no aspects: the reviewer has that round with its discussion back, continue with step 3 (after the guide, when there is a `Guide:` line).
+- `Diff only: ...` (after the line about the round) - a `--diff-only` round. Write no aspects either: the browser is open on the code diff, continue with step 3 (after the guide, when there is a `Guide:` line).
+- `Guide: ...` and `Guide prompt: <file>` (with `--guide`) - write the reading guide and your remarks on the code, before any aspect; see step 2.
 
 It fails on an empty diff, and then opens nothing; in that case tell the user there is nothing to review and stop. With `--head WORKTREE` the diff includes untracked files that are not ignored. A piped diff and a `--head <rev>` review do not; there, if `git status --short` lists `??` entries, mention in your final message that they were not reviewed.
 
-## 2. Write the aspects
+## 2. Write the guide and the aspects
 
 The UI is open by now: `--serve` started the server in the background (or reused a running one) and opened the browser. If you started the round without it, run this before reading anything:
 
@@ -68,7 +73,33 @@ The UI is open by now: `--serve` started the server in the background (or reused
 ${CLAUDE_PLUGIN_ROOT}/exe/mex serve --agent claude
 ```
 
-The reviewer gets the code diff at once and reads it while you write; the page shows how many aspects are ready and picks up each one as soon as it is saved. With `--agent` the server answers the reviewer's comments itself, in a separate read-only session of the agent, so that an answer appears in the thread while it is being written.
+The reviewer gets the code diff at once and reads it while you write; the page shows how many aspects are ready and picks up each one, and the guide, as soon as it is saved. With `--agent` the server answers the reviewer's comments itself, in a separate read-only session of the agent, so that an answer appears in the thread while it is being written.
+
+### The guide (only when `mex start` printed `Guide:`)
+
+Write it first: the reviewer is reading the code already, and the guide gives that reading an order. Read the prompt file printed as `Guide prompt:` and follow it; read `diff.patch` of the round directory (and `previous.md` for an incremental round). Save the guide through the CLI, never by writing the file yourself:
+
+```
+${CLAUDE_PLUGIN_ROOT}/exe/mex guide <<'EOF'
+## <title>
+<one or two sentences: what is here and why it is read now>
+@diff <path>:<from>-<to>
+EOF
+```
+
+The command checks every reference against the round's diff and saves nothing when one misses its changed lines or two of them overlap; fix what it prints and run it again. Once the guide is saved it lists the changed lines left out of it: add whatever is not mechanical to a step and save the guide again, whole.
+
+Then leave your remarks on the code, as the prompt says, one command each:
+
+```
+${CLAUDE_PLUGIN_ROOT}/exe/mex comment <path>:<from>-<to> <<'EOF'
+<the remark>
+EOF
+```
+
+`<path>:old:<from>-<to>` is for deleted lines, `<path>` alone for a file as a whole. Each remark opens a thread the reviewer can answer; their answers reach you like any other comment. In a diff-only round, go on to step 3 after this.
+
+### The aspects
 
 Read `aspects.md` in the round directory. It is the prompt: the text before the first `##` is the rules and the output format, every `##` is one aspect to write. Read `diff.patch` there (and `previous.md` for an incremental round). Read the source files around the change when you need them to understand it, but explain the change, not the files.
 
@@ -87,7 +118,7 @@ Format reminders (the full rules are in `aspects.md`):
 - `# <question>` first, then the summary, then a line with `---` (with an empty line before it), then the details. The `---` line is required in every aspect that has text, whatever its own instructions say about the summary and the details; it is the only way the page tells them apart.
 - An aspect with nothing to show for this change is the `# <question>` line alone; the UI hides it. Still save it, or the page keeps waiting for it.
 - `![caption](media/name.png)` on its own line embeds a screenshot or video saved into `media/` of the round directory. Capture them only for the UI aspect, only when the project gives you a way to, and before saving that aspect so it never references a missing image.
-- `@diff path:from-to` on its own line embeds that part of the round's `diff.patch`. Line numbers are new-file numbers: take them from the hunk headers `@@ -old,len +new,len @@` and count from `new`. Every range you reference must contain changed lines; the UI shows a red placeholder for a reference that matches nothing.
+- `@diff path:from-to` on its own line embeds that part of the round's `diff.patch`. Line numbers are new-file numbers: take them from the hunk headers `@@ -old,len +new,len @@` and count from `new`. Every range you reference must contain changed lines; the UI shows a red placeholder for a reference that matches nothing. `@diff path:old:from-to` is a range of the old version's lines, for code that was only deleted.
 - `@thread NN/id` on its own line embeds a comment thread of an earlier round (ids as in `previous.md`).
 
 ## 3. Stay connected until the review is finished
@@ -101,7 +132,7 @@ ${CLAUDE_PLUGIN_ROOT}/exe/mex wait
 It blocks up to 50 seconds and prints one JSON event:
 
 - `{"type":"timeout"}` - nothing happened; call `mex wait` again. Keep looping silently, do not report timeouts.
-- `{"type":"comment","id":N,"anchor":{...},"text":"...","history":[...]}` - the user asked something and the server could not answer it itself, so it is yours to answer (rare: normally you never see comments). `anchor` is one of: lines of the diff (`{"kind":"line","file","side","line"}`; `side` is `old` for deleted lines, `new` otherwise; a range of lines also has `startSide` and `startLine` and runs from there to `side`/`line` in the order of the unified diff, so it may start in deleted lines and end in added ones - read the whole range), a file as a whole (`{"kind":"file","file"}`), a passage of an aspect (`{"kind":"text","aspect","quote"}`), or a decision of the Decisions page (`{"kind":"decision","decision","question"}`: the logged decision with that id and question as a whole, or with `quote` that passage of it; the log is the branch's `.jsonl` file in `.mex/breadcrumbs/`). `history` holds the earlier messages of the same thread, and `changes`, when there are any, the changes to the code the thread has noted so far, each with its `id`. Answer it from the code (read whatever you need), briefly and concretely, in markdown, then:
+- `{"type":"comment","id":N,"anchor":{...},"text":"...","history":[...]}` - the user asked something and the server could not answer it itself, so it is yours to answer (rare: normally you never see comments). `anchor` is one of: lines of the diff (`{"kind":"line","file","side","line"}`; `side` is `old` for deleted lines, `new` otherwise; a range of lines also has `startSide` and `startLine` and runs from there to `side`/`line` in the order of the unified diff, so it may start in deleted lines and end in added ones - read the whole range), a file as a whole (`{"kind":"file","file"}`), a passage of an aspect (`{"kind":"text","aspect","quote"}`), or a decision of the Decisions page (`{"kind":"decision","decision","question"}`: the logged decision with that id and question as a whole, or with `quote` that passage of it; the log is the branch's `.jsonl` file in `.mex/breadcrumbs/`). `history` holds the earlier messages of the same thread (your own remark first, in a thread you opened with `mex comment`), and `changes`, when there are any, the changes to the code the thread has noted so far, each with its `id`. Answer it from the code (read whatever you need), briefly and concretely, in markdown, then:
 
   ```
   ${CLAUDE_PLUGIN_ROOT}/exe/mex answer N <<'EOF'
@@ -116,6 +147,6 @@ It blocks up to 50 seconds and prints one JSON event:
   2. Make the changes the note asks for, starting at once. Finishing the review with that note is the user's instruction to make them, so do not ask whether to go ahead and do not end your turn to wait for one. `mex threads` prints the saved threads with the final note as markdown, for when an item needs the discussion behind it. When there is no note, or the note asks for no change, there is nothing to make.
   3. The one thing that needs the user's confirmation is a change in `changes` that the note does not cover, in whatever words: the user took it out of the note (with no note, that is all of them). Never make such a change on your own. This holds back those changes alone, not the ones the note asks for.
 
-  End with a short message: what you changed, the requested changes the note leaves out (if any) with a line that they will not be made unless the user confirms, and that running the same `/mex` again reviews only what changed and how the comments were addressed. For the record, `/mex <what> full` reviews the whole change again, `/mex <what> diff-only` shows only the diff, without the aspects, `/mex rerun` regenerates the aspects of the latest round, and `/mex:customize` copies the prompts into the project for editing; mention these only when the user asks what else they can do.
+  End with a short message: what you changed, the requested changes the note leaves out (if any) with a line that they will not be made unless the user confirms, and that running the same `/mex` again reviews only what changed and how the comments were addressed. For the record, `/mex <what> full` reviews the whole change again, `/mex <what> diff-only` shows only the diff, without the aspects, `/mex <what> guide` adds a reading guide of the diff and your remarks on the code, `/mex rerun` regenerates the aspects of the latest round, and `/mex:customize` copies the prompts into the project for editing; mention these only when the user asks what else they can do.
 
 While looping, the only things you write to the chat are answers that could not be delivered (because `mex answer` failed). The loop ends with the `finished` event.
