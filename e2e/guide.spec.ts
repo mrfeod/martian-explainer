@@ -74,8 +74,23 @@ test("the guide shows every changed line once: its steps in order, then the rest
   // The rest of a file in a step: the import of core/post.ts, while its body is in step 4.
   await expect(page.locator('#guide-step-out section.diff[data-path="core/post.ts"] tr.line.add')).toHaveCount(1);
 
-  // The sidebar lists the steps and takes the reader to one.
+  // The sidebar lists the steps, each with the lines of its parts, and takes the reader to one.
   await expect(page.locator(".guide-step-link")).toHaveCount(6);
+  const stepLines = (k: number) => page.locator(".guide-step-link").nth(k).locator(".guide-step-lines");
+  await expect(stepLines(0).locator(".add")).toHaveText("+7");
+  await expect(stepLines(0).locator(".del")).toHaveText("−3");
+  const sum = async (step: string) => {
+    const stats = await page.locator(`#guide-step-${step} .diff-header .stat`).allTextContents();
+    const n = (re: RegExp) => stats.reduce((total, s) => total + Number(s.match(re)?.[1] ?? 0), 0);
+    return { add: n(/\+(\d+)/), del: n(/−(\d+)/) };
+  };
+  const third = await sum("3");
+  expect(third.add).toBeGreaterThan(0);
+  await expect(stepLines(2).locator(".add")).toHaveText(`+${third.add}`);
+  // A side with nothing is left out.
+  await expect(stepLines(2).locator(".del")).toHaveCount(third.del > 0 ? 1 : 0);
+  const out = await sum("out");
+  await expect(stepLines(5).locator(".add")).toHaveText(`+${out.add}`);
   await page.locator(".guide-step-link").nth(3).click();
   // Right under the toolbar, though the parts above it were never laid out.
   const toolbar = await page.locator(".code-toolbar").boundingBox();

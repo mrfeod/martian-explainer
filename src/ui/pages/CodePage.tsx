@@ -167,13 +167,13 @@ export function CodePage() {
   const changeCounts = createMemo(() => new Map(items().map((i) => [i.id, changeCount(i.file)])));
   const viewedCount = () => allFiles().filter(viewed.isViewed).length;
   const partsViewed = (list: Item[]) => list.filter(isViewed).length;
-  const totals = () => {
-    const list = allFiles();
-    return {
-      additions: list.reduce((n, f) => n + f.additions, 0),
-      deletions: list.reduce((n, f) => n + f.deletions, 0),
-    };
-  };
+  const sumLines = (list: DiffFile[]) => ({
+    additions: list.reduce((n, f) => n + f.additions, 0),
+    deletions: list.reduce((n, f) => n + f.deletions, 0),
+  });
+  const totals = () => sumLines(allFiles());
+  /** The +/− of a step: its parts count only their own lines. */
+  const linesOf = (list: Item[]) => sumLines(list.map((i) => i.file));
   const threads = () => (whole() ? [] : (comments.state()?.threads ?? []));
   /** The threads of a file, for the tree. */
   const threadCount = (path: string) => threads().filter((t) => anchorFile(t.anchor) === path).length;
@@ -711,6 +711,7 @@ export function CodePage() {
                         <button class="guide-step-link" classList={{ current: currentStep() === k + 1, viewed: partsViewed(s().items) === s().items.length }} onClick={() => goToStep(k + 1)}>
                           <span class="guide-step-num">{k + 1}</span>
                           <span class="guide-step-name" innerHTML={s().step.titleHtml} />
+                          <StepLines lines={linesOf(s().items)} />
                           <span class="guide-step-count">
                             {partsViewed(s().items)}/{s().items.length}
                           </span>
@@ -723,6 +724,7 @@ export function CodePage() {
                       <button class="guide-step-link outside" classList={{ current: currentStep() === "out", viewed: partsViewed(guideView().outside) === guideView().outside.length }} onClick={() => goToStep("out")}>
                         <span class="guide-step-num" />
                         <span class="guide-step-name">Not in the guide</span>
+                        <StepLines lines={linesOf(guideView().outside)} />
                         <span class="guide-step-count">
                           {partsViewed(guideView().outside)}/{guideView().outside.length}
                         </span>
@@ -933,6 +935,20 @@ function partLabel(ref: DiffRef | undefined, file: DiffFile): string {
   const range = one ? `${ref.from}` : `${ref.from}–${ref.to}`;
   const deleted = ref.side === "old" || file.status === "deleted";
   return `${deleted ? (one ? "deleted line" : "deleted lines") : one ? "line" : "lines"} ${range}`;
+}
+
+/** The +/− of a step in the sidebar, as the file tree shows a file's; a side with nothing is left out. */
+function StepLines(props: { lines: { additions: number; deletions: number } }) {
+  return (
+    <span class="guide-step-lines" title={`${props.lines.additions} added, ${props.lines.deletions} deleted`}>
+      <Show when={props.lines.additions > 0}>
+        <span class="add">+{props.lines.additions}</span>
+      </Show>
+      <Show when={props.lines.deletions > 0}>
+        <span class="del">−{props.lines.deletions}</span>
+      </Show>
+    </span>
+  );
 }
 
 /** Two parts of a file show the same lines (the same objects, as the store keeps them). */
