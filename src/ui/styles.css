@@ -3111,6 +3111,10 @@ body.selecting-lines * {
 .toolbar-wraps .code-toolbar .change-nav {
   margin-left: 0;
 }
+/* "comment N of M" stands right after "change N of M", which takes the room before them. */
+.code-toolbar .thread-nav {
+  margin-left: 0;
+}
 /* File headers wrap on narrow windows. */
 @media (max-width: 1280px) {
   .diff-header {

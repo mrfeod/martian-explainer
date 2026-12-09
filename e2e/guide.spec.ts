@@ -229,3 +229,49 @@ test("the Code tab tells where the agent is with the guide: writing it, leaving 
   await expect(guideButton(page).locator(".spinner")).toHaveCount(0);
   await expect(page).toHaveTitle("martian explainer");
 });
+
+test("the toolbar steps through the comments in the order of the page: the files', or the guide's", async ({ page, mex }) => {
+  // core/filter-query.ts comes before core/filter.ts among the files, after it in the guide (steps 2 and 1).
+  cli(mex.dir, ["comment", "core/filter-query.ts:3-7"], "On the query type.");
+  cli(mex.dir, ["comment", "core/filter.ts:11-12"], "On the scope.");
+  const next = page.getByRole("button", { name: "Next comment" });
+  const previous = page.getByRole("button", { name: "Previous comment" });
+  const counter = page.locator(".thread-nav .change-pos");
+  const card = (text: string) => page.locator(".line-thread", { hasText: text });
+  /** The card is where a step takes the reader: right under the toolbar and the file's header. */
+  const reached = async (text: string) => {
+    const toolbar = (await page.locator(".code-toolbar").boundingBox())!;
+    await expect.poll(async () => (await card(text).boundingBox())!.y - toolbar.y - toolbar.height).toBeGreaterThan(20);
+    await expect.poll(async () => (await card(text).boundingBox())!.y - toolbar.y - toolbar.height).toBeLessThan(160);
+  };
+
+  await page.goto(`${mex.url}code`);
+  await expect(counter).toHaveText(/–\s*of 2/);
+  await next.click();
+  await reached("On the query type.");
+  await expect(counter).toHaveText(/1\s*of 2/);
+  await next.click();
+  await reached("On the scope.");
+  await expect(counter).toHaveText(/2\s*of 2/);
+  await next.click();
+  await expect(page.locator(".toast")).toHaveText("No more comments below");
+  await previous.click();
+  await reached("On the query type.");
+
+  await guideButton(page).click();
+  await expect(page.locator(".guide-step").first()).toBeVisible();
+  await next.click();
+  await reached("On the scope.");
+  await next.click();
+  await reached("On the query type.");
+  await expect(counter).toHaveText(/2\s*of 2/);
+
+  // Folded to avatars, the threads are still the stops: the card the reader was at is an avatar above them now.
+  await page.keyboard.press("h");
+  await previous.click();
+  await expect(counter).toHaveText(/2\s*of 2/);
+  await expect(page.locator('section.diff[data-path="core/filter-query.ts"] tr.line[data-line-key="new:7"] .thread-avatar')).toBeInViewport();
+  await previous.click();
+  await expect(counter).toHaveText(/1\s*of 2/);
+  await expect(page.locator('section.diff[data-path="core/filter.ts"] tr.line[data-line-key="new:12"] .thread-avatar')).toBeInViewport();
+});

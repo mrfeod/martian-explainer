@@ -293,6 +293,8 @@ export function CodePage() {
   /** The item the reader is in: a file's path, or a part's id. */
   const [current, setCurrent] = createSignal<string>();
   const [position, setPosition] = createSignal({ index: 0, total: 0 });
+  /** The same for the comment threads, for the toolbar's "comment N of M". */
+  const [threadPosition, setThreadPosition] = createSignal({ index: 0, total: 0 });
   const [help, setHelp] = createSignal(false);
   const [toast, setToast] = createSignal<string>();
   const [celebrate, setCelebrate] = createSignal(false);
@@ -304,6 +306,7 @@ export function CodePage() {
     frame = requestAnimationFrame(() => {
       setCurrent(nav.currentFile());
       setPosition(nav.position(changesIn));
+      setThreadPosition(nav.threadPosition(itemThreadCount));
     });
   };
   onMount(() => {
@@ -318,7 +321,7 @@ export function CodePage() {
   const resized = new ResizeObserver(track);
   onCleanup(() => resized.disconnect());
   // Anything that changes the rows changes the positions.
-  createEffect(on([items, mode, wholeFile, viewedCount, () => ({ ...openState }), () => review()], track));
+  createEffect(on([items, mode, wholeFile, viewedCount, () => ({ ...openState }), () => review(), () => comments.state()?.threads, commentsHidden], track));
 
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   const say = (text: string) => {
@@ -807,6 +810,25 @@ export function CodePage() {
                   <ArrowDownIcon />
                 </button>
               </div>
+              {/* The threads in the order of the page: the files', or the guide's. */}
+              <Show when={threadPosition().total > 0}>
+                <div class="change-nav thread-nav" title="Comments: ] next, [ previous">
+                  <button class="icon-button" onClick={() => (showNavMarks(), keys["["]())} title="Previous comment ([)" aria-label="Previous comment">
+                    <ArrowUpIcon />
+                  </button>
+                  <span class="change-pos">
+                    {/* Kept when "change" goes for room: two bare "1 of 3" side by side would not tell which is which. */}
+                    comment{" "}
+                    <span class="change-index" style={{ "min-width": `${String(threadPosition().total).length}ch` }}>
+                      {threadPosition().index || "–"}
+                    </span>{" "}
+                    of {threadPosition().total}
+                  </span>
+                  <button class="icon-button" onClick={() => (showNavMarks(), keys["]"]())} title="Next comment (])" aria-label="Next comment">
+                    <ArrowDownIcon />
+                  </button>
+                </div>
+              </Show>
               <div class="segmented" title={guide() ? "The guide shows the changes" : "f switches"}>
                 <button classList={{ active: guide() || !wholeFile() }} disabled={guide()} onClick={() => setWholeFile(false)} title="Only the changes and the lines around them">
                   Changes

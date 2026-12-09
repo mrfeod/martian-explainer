@@ -165,6 +165,20 @@ export function createCodeNav(root: () => HTMLElement | undefined) {
 
   const fileOf = (path: string) => all(FILE).find((f) => navId(f) === path);
 
+  /** How many of the `selector` targets are behind the reader, and how many there are, as the next step sees them. */
+  const positionOf = (selector: string, count: Count): { index: number; total: number } => {
+    const stops = stopsOf(selector, count);
+    const { behind } = locate(stops, line());
+    let index = 0;
+    let total = 0;
+    stops.forEach((el, i) => {
+      const n = el.matches(FILE) ? count(navId(el)!) : 1;
+      total += n;
+      if (i < behind) index += n;
+    });
+    return { index, total };
+  };
+
   return {
     /** Moves to the next/previous change, or collapsed file with changes; returns false when there is none. `count`: the changes of a file. */
     change: (dir: 1 | -1, count: Count) => move(CHANGE, dir, count),
@@ -244,18 +258,9 @@ export function createCodeNav(root: () => HTMLElement | undefined) {
      * the toolbar: the changes behind the reader, as the next step sees them.
      * A collapsed file counts for all the changes it holds.
      */
-    position(count: Count): { index: number; total: number } {
-      const stops = stopsOf(CHANGE, count);
-      const { behind } = locate(stops, line());
-      let index = 0;
-      let total = 0;
-      stops.forEach((el, i) => {
-        const changes = el.matches(FILE) ? count(navId(el)!) : 1;
-        total += changes;
-        if (i < behind) index += changes;
-      });
-      return { index, total };
-    },
+    position: (count: Count) => positionOf(CHANGE, count),
+    /** The same for the comment threads: a row of them under a line, a file's threads, folded avatars; a collapsed file counts for all it holds. */
+    threadPosition: (count: Count) => positionOf(THREAD, count),
     clearFocus: () => mark(null),
     focusChange,
   };
